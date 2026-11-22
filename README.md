@@ -46,7 +46,7 @@ Choose the automation engine and UI framework you are using:
 <dependency>
   <groupId>com.github.grossopa</groupId>
   <artifactId>hamster-selenium-component-materialui</artifactId>
-  <version>1.15.0</version>
+  <version>1.18.0</version>
 </dependency>
 ```
 
@@ -55,7 +55,7 @@ Choose the automation engine and UI framework you are using:
 <dependency>
   <groupId>com.github.grossopa</groupId>
   <artifactId>hamster-playwright-component-materialui</artifactId>
-  <version>1.15.0</version>
+  <version>1.18.0</version>
 </dependency>
 ```
 
@@ -64,7 +64,7 @@ Choose the automation engine and UI framework you are using:
 <dependency>
   <groupId>com.github.grossopa</groupId>
   <artifactId>hamster-selenium-component-html</artifactId>
-  <version>1.15.0</version>
+  <version>1.18.0</version>
 </dependency>
 ```
 
@@ -73,7 +73,7 @@ Choose the automation engine and UI framework you are using:
 <dependency>
   <groupId>com.github.grossopa</groupId>
   <artifactId>hamster-selenium-component-mat</artifactId>
-  <version>1.15.0</version>
+  <version>1.18.0</version>
 </dependency>
 ```
 
@@ -82,7 +82,7 @@ Choose the automation engine and UI framework you are using:
 <dependency>
   <groupId>com.github.grossopa</groupId>
   <artifactId>hamster-playwright-component-mat</artifactId>
-  <version>1.15.0</version>
+  <version>1.18.0</version>
 </dependency>
 ```
 
@@ -313,8 +313,8 @@ Examples cover HTML tables/forms, the full range of Material UI components (butt
 ## Requirements
 
 - **JDK**: 17 or higher
-- **Selenium**: 4.33.0 (Selenium modules)
-- **Playwright**: 1.52.0 (Playwright modules)
+- **Selenium**: 4.53.0 (Selenium modules)
+- **Playwright**: 1.65.1 (Playwright modules)
 
 ## License
 

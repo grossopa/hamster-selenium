@@ -3,7 +3,7 @@
 On top of Playwright (web browser automation tool) for providing component-based abstraction of Html DOM with interaction
 APIs for automating the web pages built by modern front-end frameworks such as Material UI.
 
-It depends on Playwright 1.52.0 and JDK 11.
+It depends on Playwright 1.65.1 and JDK 17.
 
 ## How to Use
 
@@ -13,7 +13,7 @@ Add dependency to your project:
 <dependency>
   <groupId>com.github.grossopa</groupId>
   <artifactId>hamster-playwright-core</artifactId>
-  <version>1.12.0-SNAPSHOT</version>
+  <version>1.18.0</version>
 </dependency>
 ```
 

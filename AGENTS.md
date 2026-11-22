@@ -9,10 +9,10 @@ A Java component-based web automation testing framework supporting both Selenium
 ## Tech Stack
 
 - **Language**: Java 17 (source/target)
-- **Build**: Maven multi-module (11 sub-modules)
-- **Core Dependencies**: Selenium WebDriver 4.33.0, Playwright 1.52.0, Apache Commons Lang3 3.20.0
-- **Testing**: JUnit Jupiter 5.12.2, Mockito 5.18.0, OpenPojo 0.9.1, Byte Buddy 1.17.5
-- **Quality**: JaCoCo 0.8.13, PITest 1.19.1 (mutation testing), SonarCloud
+- **Build**: Maven multi-module (14 sub-modules)
+- **Core Dependencies**: Selenium WebDriver 4.53.0, Playwright 1.65.1, Apache Commons Lang3 3.22.0
+- **Testing**: JUnit Jupiter 6.1.3, Mockito 5.24.0, OpenPojo 0.9.1, Byte Buddy 1.18.17
+- **Quality**: JaCoCo 0.8.16, PITest 1.30.2 (mutation testing), SonarCloud
 - **Publishing**: Maven Central (central-publishing-maven-plugin)
 - **License**: MIT
 
@@ -38,9 +38,12 @@ hamster-selenium/                          # Root POM (aggregator)
 ├── hamster-selenium-component-mat/        # Angular Material components (MatSelect, MatAutocomplete, MatDialog, etc.)
 ├── hamster-selenium-component-antdesign/  # Ant Design components (AntdButton, etc.) — early stage
 ├── hamster-selenium-examples/             # Selenium integration/E2E examples (test scope)
+├── hamster-selenium-recorder-core/        # Records user interactions and generates Hamster component code
+├── hamster-selenium-recorder-cli/         # Command-line entry point for the recorder
 ├── hamster-playwright-core/               # Playwright core: ComponentDriver, WebComponent, intercepting
 ├── hamster-playwright-component-html/     # Playwright HTML components
 ├── hamster-playwright-component-materialui/ # Playwright Material UI v4 components
+├── hamster-playwright-component-mat/      # Playwright Angular Material components
 └── hamster-playwright-examples/           # Playwright integration/E2E examples
 ```
 
@@ -53,10 +56,13 @@ hamster-utils
         ├── hamster-selenium-component-materialui
         ├── hamster-selenium-component-mat
         ├── hamster-selenium-component-antdesign
-        └── hamster-selenium-examples
+        ├── hamster-selenium-examples
+        └── hamster-selenium-recorder-core
+              └── hamster-selenium-recorder-cli
   └── hamster-playwright-core
         ├── hamster-playwright-component-html
         ├── hamster-playwright-component-materialui
+        ├── hamster-playwright-component-mat
         └── hamster-playwright-examples
 ```
 
@@ -188,7 +194,7 @@ All string operations MUST use Apache Commons Lang3 utilities instead of manual 
 
 ### Testing Rules
 
-- Use JUnit Jupiter 5 (`@Test` from `org.junit.jupiter.api.Test`)
+- Use JUnit Jupiter 6 (`@Test` from `org.junit.jupiter.api.Test`)
 - Use Mockito for mocking (`mock()`, `when()`, `verify()`)
 - Use OpenPojo for POJO/bean validation tests
 - Tests MUST run on JDK 17
