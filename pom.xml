@@ -90,7 +90,7 @@
     <commons-lang3.version>3.22.0</commons-lang3.version>
     <commons-math3.version>3.6.1</commons-math3.version>
     <commons-io.version>2.22.0</commons-io.version>
-    <selenium-java.version>4.52.0</selenium-java.version>
+    <selenium-java.version>4.53.0</selenium-java.version>
     <jakarta.annotation-api.version>3.0.0</jakarta.annotation-api.version>
     <playwright.version>1.64.0</playwright.version>
     <javapoet.version>1.13.0</javapoet.version>
