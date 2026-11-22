@@ -92,7 +92,7 @@
     <commons-io.version>2.22.0</commons-io.version>
     <selenium-java.version>4.53.0</selenium-java.version>
     <jakarta.annotation-api.version>3.0.0</jakarta.annotation-api.version>
-    <playwright.version>1.64.0</playwright.version>
+    <playwright.version>1.65.1</playwright.version>
     <javapoet.version>1.13.0</javapoet.version>
     <picocli.version>4.7.7</picocli.version>
     <jline.version>4.4.8</jline.version>
