@@ -67,4 +67,11 @@ class PageObjectNamingTest {
         assertEquals("login", PageObjectNaming.toMethodName("Login"));
         assertEquals("username", PageObjectNaming.toMethodName("username"));
     }
+
+    @Test
+    void testToStateClassName() {
+        assertEquals("SmokeDialog", PageObjectNaming.toStateClassName("smokeDialog"));
+        assertEquals("SmokeDialog", PageObjectNaming.toStateClassName("smoke-dialog"));
+        assertEquals("Dialog", PageObjectNaming.toStateClassName("dialog"));
+    }
 }

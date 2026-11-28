@@ -89,4 +89,16 @@ public class PageObjectNaming {
         }
         return StringUtils.uncapitalize(className);
     }
+
+    /**
+     * Derives a valid Java class name for a nested page object, e.g. a UI state such as "delete-dialog" to
+     * "DeleteDialog". Unlike {@link #toClassName(String)} no page suffix is appended.
+     *
+     * @param name the name to derive the nested class name from
+     * @return the derived nested class name
+     * @since 1.19
+     */
+    public static String toStateClassName(String name) {
+        return StringUtils.capitalize(toMethodName(name));
+    }
 }

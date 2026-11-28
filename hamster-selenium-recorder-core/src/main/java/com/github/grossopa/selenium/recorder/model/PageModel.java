@@ -23,6 +23,8 @@
  */
 package com.github.grossopa.selenium.recorder.model;
 
+import jakarta.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,15 +35,20 @@ import static java.util.Objects.requireNonNull;
  * within the same page (identified by the page identification strategy, e.g. the same context path) are accumulated
  * into one page model and finally generated as one page object class.
  *
+ * <p>Page elements are available directly on the page object, elements captured within a temporary UI state
+ * (e.g. an open dialog) are grouped into {@link StateModel} instances and generated as nested state page objects.</p>
+ *
  * @author Jack Yin
  * @since 1.15
  * @see PageElementModel
+ * @see StateModel
  */
 public class PageModel {
 
     private String name;
     private final String pageKey;
     private final List<PageElementModel> elements = new ArrayList<>();
+    private final List<StateModel> states = new ArrayList<>();
 
     /**
      * Constructs an instance with the page name and page key.
@@ -114,9 +121,43 @@ public class PageModel {
         return elements.stream().anyMatch(e -> e.getFieldName().equals(fieldName));
     }
 
+    /**
+     * Gets the temporary UI states captured within this page.
+     *
+     * @return the captured states
+     */
+    public List<StateModel> getStates() {
+        return states;
+    }
+
+    /**
+     * Finds the state with the given key.
+     *
+     * @param stateKey the state key to look up
+     * @return the found state, null if absent
+     */
+    @Nullable
+    public StateModel findState(String stateKey) {
+        return states.stream().filter(state -> state.getStateKey().equals(stateKey)).findFirst().orElse(null);
+    }
+
+    /**
+     * Adds a state to this page, the state is ignored if a state with the same key already exists.
+     *
+     * @param state the state to add
+     * @return true if the state is added, false if a state with the same key already exists
+     */
+    public boolean addState(StateModel state) {
+        requireNonNull(state);
+        if (findState(state.getStateKey()) != null) {
+            return false;
+        }
+        return states.add(state);
+    }
+
     @Override
     public String toString() {
         return "PageModel{" + "name='" + name + '\'' + ", pageKey='" + pageKey + '\'' + ", elements=" + elements.size()
-                + '}';
+                + ", states=" + states.size() + '}';
     }
 }

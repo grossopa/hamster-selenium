@@ -75,6 +75,7 @@
     <module>hamster-selenium-examples</module>
     <module>hamster-selenium-recorder-core</module>
     <module>hamster-selenium-recorder-cli</module>
+    <module>hamster-selenium-recorder-capture</module>
     <module>hamster-playwright-core</module>
     <module>hamster-playwright-component-html</module>
     <module>hamster-playwright-component-materialui</module>
@@ -90,6 +91,7 @@
     <commons-lang3.version>3.22.0</commons-lang3.version>
     <commons-math3.version>3.6.1</commons-math3.version>
     <commons-io.version>2.22.0</commons-io.version>
+    <gson.version>2.15.0</gson.version>
     <selenium-java.version>4.53.0</selenium-java.version>
     <jakarta.annotation-api.version>3.0.0</jakarta.annotation-api.version>
     <playwright.version>1.65.1</playwright.version>
@@ -224,6 +226,12 @@
         <groupId>commons-io</groupId>
         <artifactId>commons-io</artifactId>
         <version>${commons-io.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>com.google.code.gson</groupId>
+        <artifactId>gson</artifactId>
+        <version>${gson.version}</version>
       </dependency>
 
       <!-- Testing -->

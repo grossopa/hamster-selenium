@@ -31,6 +31,7 @@ import com.github.grossopa.selenium.recorder.model.LocatorCandidate;
 import com.github.grossopa.selenium.recorder.model.LocatorType;
 import com.github.grossopa.selenium.recorder.model.PageElementModel;
 import com.github.grossopa.selenium.recorder.model.PageModel;
+import com.github.grossopa.selenium.recorder.model.StateModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -203,6 +204,42 @@ class HamsterPageObjectGeneratorTest {
         String code = generateAndRead(config(ComponentFramework.MUI, MuiVersion.V4), page);
         assertTrue(code.contains("public List<WebComponent> items()"));
         assertTrue(code.contains("driver.findComponents(By.cssSelector(\".container .MuiBox-root\"))"));
+    }
+
+    @Test
+    void testGenerateNestedStateClass() throws IOException {
+        PageModel page = page();
+        StateModel state = new StateModel("deleteDialog", "ID:delete-dialog",
+                new LocatorCandidate(LocatorType.ID, "delete-dialog", LocatorCandidate.PRIORITY_ID,
+                        "state anchor"));
+        state.addElement(new PageElementModel("confirmBtn",
+                new LocatorCandidate(LocatorType.ID, "confirm", LocatorCandidate.PRIORITY_ID, "by id \"confirm\""),
+                null));
+        page.addState(state);
+        String code = generateAndRead(config(ComponentFramework.HTML, MuiVersion.V4), page);
+        assertTrue(code.contains("public DeleteDialog deleteDialog()"));
+        assertTrue(code.contains("return new DeleteDialog();"));
+        assertTrue(code.contains("public class DeleteDialog"));
+        assertTrue(code.contains("public boolean isDisplayed()"));
+        assertTrue(code.contains("driver.findComponents(By.id(\"delete-dialog\")).stream()"
+                + ".anyMatch(WebComponent::isDisplayed)"));
+        assertTrue(code.contains("public WebComponent confirmBtn()"));
+        assertTrue(code.contains("driver.findComponent(By.id(\"confirm\"))"));
+    }
+
+    @Test
+    void testGeneratePageWithOnlyStates() throws IOException {
+        PageModel page = new PageModel("User Login", "/user/login");
+        StateModel state = new StateModel("dialog", "CSS:div.dialog",
+                new LocatorCandidate(LocatorType.CSS_SELECTOR, "div.dialog",
+                        LocatorCandidate.PRIORITY_CUSTOM_ATTRIBUTE, "state anchor"));
+        state.addElement(new PageElementModel("okBtn",
+                new LocatorCandidate(LocatorType.ID, "ok", LocatorCandidate.PRIORITY_ID, "by id \"ok\""), null));
+        page.addState(state);
+        String code = generateAndRead(config(ComponentFramework.HTML, MuiVersion.V4), page);
+        assertTrue(code.contains("public class UserLoginPage"));
+        assertTrue(code.contains("public Dialog dialog()"));
+        assertTrue(code.contains("driver.findComponents(By.cssSelector(\"div.dialog\"))"));
     }
 
     @Test

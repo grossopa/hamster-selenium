@@ -9,7 +9,7 @@ A Java component-based web automation testing framework supporting both Selenium
 ## Tech Stack
 
 - **Language**: Java 17 (source/target)
-- **Build**: Maven multi-module (14 sub-modules)
+- **Build**: Maven multi-module (15 sub-modules)
 - **Core Dependencies**: Selenium WebDriver 4.53.0, Playwright 1.65.1, Apache Commons Lang3 3.22.0
 - **Testing**: JUnit Jupiter 6.1.3, Mockito 5.24.0, OpenPojo 0.9.1, Byte Buddy 1.18.17
 - **Quality**: JaCoCo 0.8.16, PITest 1.30.2 (mutation testing), SonarCloud
@@ -40,6 +40,7 @@ hamster-selenium/                          # Root POM (aggregator)
 ├── hamster-selenium-examples/             # Selenium integration/E2E examples (test scope)
 ├── hamster-selenium-recorder-core/        # Records user interactions and generates Hamster component code
 ├── hamster-selenium-recorder-cli/         # Command-line entry point for the recorder
+├── hamster-selenium-recorder-capture/     # Runtime capture: CDP-injected JS agent, state anchors, loopback JSONL collector
 ├── hamster-playwright-core/               # Playwright core: ComponentDriver, WebComponent, intercepting
 ├── hamster-playwright-component-html/     # Playwright HTML components
 ├── hamster-playwright-component-materialui/ # Playwright Material UI v4 components
@@ -64,6 +65,9 @@ hamster-utils
         ├── hamster-playwright-component-materialui
         ├── hamster-playwright-component-mat
         └── hamster-playwright-examples
+
+hamster-selenium-recorder-capture (standalone: selenium-java, gson, commons-lang3 only;
+    recorder-core depends on it in test scope for the capture -> page object E2E)
 ```
 
 ## Architecture Patterns
@@ -124,6 +128,16 @@ mvn test -pl hamster-selenium-core
 
 # Build single module with dependencies
 mvn test -pl hamster-selenium-component-materialui -am
+
+# Browser smoke test for the recorder capture (local page, Chrome + Edge, headless)
+HAMSTER_RECORDER_BROWSER_TESTS=true mvn test -pl hamster-selenium-recorder-capture -Dtest=CaptureSessionSmokeTest
+
+# Real-page E2E for the recorder capture (needs internet; Bing China edition)
+HAMSTER_RECORDER_REAL_PAGE_TESTS=true mvn test -pl hamster-selenium-recorder-capture -Dtest=CaptureSessionRealPageTest
+
+# Capture -> page object E2E with a dialog state (Chrome, headless; install the capture module first)
+mvn install -pl hamster-selenium-recorder-capture -DskipTests
+HAMSTER_RECORDER_BROWSER_TESTS=true mvn test -pl hamster-selenium-recorder-core -Dtest=CaptureToPageObjectE2ETest
 
 # Release (includes source JAR, Javadoc JAR, GPG signing)
 mvn release:prepare release:perform

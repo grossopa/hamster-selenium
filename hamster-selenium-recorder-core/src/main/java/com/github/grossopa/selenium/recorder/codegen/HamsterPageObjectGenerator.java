@@ -33,6 +33,7 @@ import com.github.grossopa.selenium.recorder.model.DetectedComponent;
 import com.github.grossopa.selenium.recorder.model.LocatorCandidate;
 import com.github.grossopa.selenium.recorder.model.PageElementModel;
 import com.github.grossopa.selenium.recorder.model.PageModel;
+import com.github.grossopa.selenium.recorder.model.StateModel;
 import com.squareup.javapoet.ClassName;
 import com.squareup.javapoet.CodeBlock;
 import com.squareup.javapoet.FieldSpec;
@@ -81,6 +82,33 @@ import static java.util.Objects.requireNonNull;
  * }
  * }</pre>
  *
+ * <p>UI states captured from the capture log (e.g. a dialog) become nested page object classes reachable through an
+ * accessor method. The nested class exposes an {@code isDisplayed()} check on its anchor locator, so the caller can
+ * explicitly wait for the state before using the elements inside it:</p>
+ *
+ * <pre>{@code
+ * public class HomePage {
+ *     ...
+ *     public SearchDialog searchDialog() {
+ *         return new SearchDialog();
+ *     }
+ *
+ *     public class SearchDialog {
+ *         private SearchDialog() {
+ *         }
+ *
+ *         public boolean isDisplayed() {
+ *             return driver.findComponents(By.id("search-dialog")).stream()
+ *                     .anyMatch(WebComponent::isDisplayed);
+ *         }
+ *
+ *         public WebComponent searchButton() {
+ *             return driver.findComponent(By.id("search-button"));
+ *         }
+ *     }
+ * }
+ * }</pre>
+ *
  * @author Jack Yin
  * @since 1.15
  */
@@ -113,7 +141,7 @@ public class HamsterPageObjectGenerator implements PageObjectGenerator {
         requireNonNull(config);
         List<Path> writtenFiles = new ArrayList<>();
         for (PageModel page : pages) {
-            if (page.getElements().isEmpty()) {
+            if (page.getElements().isEmpty() && page.getStates().isEmpty()) {
                 // skip pages without any selected element such as the initial blank page
                 continue;
             }
@@ -160,8 +188,63 @@ public class HamsterPageObjectGenerator implements PageObjectGenerator {
                 typeBuilder.addMethod(buildElementMethod(element));
             }
         }
+        for (StateModel state : page.getStates()) {
+            typeBuilder.addMethod(buildStateAccessor(config, className, state));
+        }
+        for (StateModel state : page.getStates()) {
+            typeBuilder.addType(buildStateClass(page, state));
+        }
         return JavaFile.builder(config.getBasePackage(), typeBuilder.build()).skipJavaLangImports(true)
                 .indent("    ").build();
+    }
+
+    private MethodSpec buildStateAccessor(RecorderConfig config, String pageClassName, StateModel state) {
+        String stateClassName = PageObjectNaming.toStateClassName(state.getName());
+        ClassName stateType = ClassName.get(config.getBasePackage(), pageClassName, stateClassName);
+        return MethodSpec.methodBuilder(state.getName()).addModifiers(Modifier.PUBLIC)
+                .addJavadoc("Returns the \"$L\" state of this page.\n\n@return the \"$L\" state page object\n",
+                        state.getName(), state.getName())
+                .returns(stateType)
+                .addStatement("return new $L()", stateClassName)
+                .build();
+    }
+
+    private TypeSpec buildStateClass(PageModel page, StateModel state) {
+        String stateClassName = PageObjectNaming.toStateClassName(state.getName());
+        TypeSpec.Builder builder = TypeSpec.classBuilder(stateClassName).addModifiers(Modifier.PUBLIC)
+                .addJavadoc("The \"$L\" state of page \"$L\", anchored by $L.\n", state.getName(), page.getName(),
+                        describeLocator(state.getAnchor()))
+                .addJavadoc("\n@author hamster-selenium-recorder\n@since 1.19\n")
+                .addMethod(MethodSpec.constructorBuilder().addModifiers(Modifier.PRIVATE).build())
+                .addMethod(buildStateDisplayedMethod(state));
+        for (PageElementModel element : state.getElements()) {
+            if (element.isList()) {
+                builder.addMethod(buildListElementMethod(element));
+            } else {
+                builder.addMethod(buildElementMethod(element));
+            }
+        }
+        return builder.build();
+    }
+
+    private MethodSpec buildStateDisplayedMethod(StateModel state) {
+        CodeBlock byCode = buildByCode(state.getAnchor());
+        return MethodSpec.methodBuilder("isDisplayed").addModifiers(Modifier.PUBLIC)
+                .addJavadoc("Checks whether the \"$L\" state is currently visible by its anchor.\n\n"
+                        + "@return true if the state anchor is visible\n", state.getName())
+                .returns(TypeName.BOOLEAN)
+                .addStatement("return $N.findComponents($L).stream().anyMatch($T::isDisplayed)", DRIVER_FIELD, byCode,
+                        WEB_COMPONENT)
+                .build();
+    }
+
+    private static String describeLocator(LocatorCandidate locator) {
+        return switch (locator.getType()) {
+            case ID -> "id \"" + locator.getValue() + "\"";
+            case NAME -> "name \"" + locator.getValue() + "\"";
+            case CSS_SELECTOR -> "css selector \"" + locator.getValue() + "\"";
+            case XPATH -> "xpath \"" + locator.getValue() + "\"";
+        };
     }
 
     private MethodSpec buildConstructor(ClassName componentsType, RecorderConfig config) {
