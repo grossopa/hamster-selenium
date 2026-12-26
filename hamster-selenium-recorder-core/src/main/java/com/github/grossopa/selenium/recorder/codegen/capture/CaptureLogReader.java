@@ -115,7 +115,12 @@ import static java.util.Objects.requireNonNull;
  * converted into a {@link CaptureEvent}.
  *
  * <p>Schema version 1 logs without state anchors and schema version 2 logs with {@code state}/{@code stateHint}
- * members are both accepted.</p>
+ * members are both accepted. Schema version 3 adds the {@code classes} member of captured elements; it is optional
+ * and older logs simply yield no component detection. Schema version 4 adds the {@code ancestors} member with the
+ * locator candidates of the class-carrying ancestors, so components detected on an ancestor can be located at that
+ * ancestor instead of the clicked leaf. Schema version 5 adds the optional {@code testId} member of captured
+ * elements and state anchors, used for unique field and state naming, and accepts {@code inventory} events that list
+ * page controls without requiring an interaction.</p>
  *
  * @author Jack Yin
  * @since 1.19
@@ -126,7 +131,7 @@ public final class CaptureLogReader {
     /**
      * The current schema version written by the capture module.
      */
-    public static final int SCHEMA_VERSION = 2;
+    public static final int SCHEMA_VERSION = 5;
 
     /**
      * The oldest schema version still supported by this reader.
@@ -190,7 +195,13 @@ public final class CaptureLogReader {
         if (version == null || version.isJsonNull()) {
             return;
         }
-        int schemaVersion = version.getAsInt();
+        int schemaVersion;
+        try {
+            schemaVersion = version.getAsInt();
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(
+                    "Malformed capture log schema version at line " + lineNumber, e);
+        }
         if (schemaVersion < MIN_SCHEMA_VERSION || schemaVersion > SCHEMA_VERSION) {
             throw new IllegalArgumentException(
                     "Unsupported capture log schema version " + schemaVersion + " at line " + lineNumber);
@@ -201,7 +212,34 @@ public final class CaptureLogReader {
         long timestamp = json.has("timestamp") && !json.get("timestamp").isJsonNull()
                 ? json.get("timestamp").getAsLong() : 0L;
         return new CaptureEvent(type, timestamp, getString(json, "url"), getString(json, "frameUrl"),
-                toElement(json), toState(json, "state"), toState(json, "stateHint"));
+                toElement(json), toState(json, "state"), toState(json, "stateHint"),
+                getString(json, "value"), getChecked(json), getInteger(json, "button"));
+    }
+
+    // Older capture agents recorded checked for text inputs as well; only checkable elements keep it so replay
+    // never mistakes a text change for a checkbox toggle.
+    private static Boolean getChecked(JsonObject json) {
+        if (!isCheckableElement(json)) {
+            return null;
+        }
+        JsonElement checked = json.get("checked");
+        return checked != null && checked.isJsonPrimitive() && checked.getAsJsonPrimitive().isBoolean()
+                ? checked.getAsBoolean() : null;
+    }
+
+    private static boolean isCheckableElement(JsonObject json) {
+        JsonElement elementJson = json.get("element");
+        if (elementJson == null || !elementJson.isJsonObject()) {
+            return false;
+        }
+        String elementType = getString(elementJson.getAsJsonObject(), "type");
+        return "checkbox".equalsIgnoreCase(elementType) || "radio".equalsIgnoreCase(elementType);
+    }
+
+    private static Integer getInteger(JsonObject json, String member) {
+        JsonElement value = json.get(member);
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()
+                ? value.getAsInt() : null;
     }
 
     private static CaptureState toState(JsonObject json, String member) {
@@ -210,8 +248,8 @@ public final class CaptureLogReader {
             return null;
         }
         JsonObject state = stateJson.getAsJsonObject();
-        return new CaptureState(getString(state, "tag"), getString(state, "id"), getString(state, "role"),
-                getString(state, "ariaLabel"), toLocators(state));
+        return new CaptureState(getString(state, "tag"), getString(state, "id"), getString(state, "testId"),
+                getString(state, "role"), getString(state, "ariaLabel"), toLocators(state));
     }
 
     private static CaptureElement toElement(JsonObject json) {
@@ -221,7 +259,38 @@ public final class CaptureLogReader {
         }
         JsonObject element = elementJson.getAsJsonObject();
         return new CaptureElement(getString(element, "tag"), getString(element, "id"), getString(element, "name"),
-                getString(element, "text"), toLocators(element));
+                getString(element, "testId"), getString(element, "text"), toStringList(element, "classes"),
+                toAncestors(element), toLocators(element));
+    }
+
+    private static List<CaptureAncestor> toAncestors(JsonObject element) {
+        List<CaptureAncestor> ancestors = new ArrayList<>();
+        JsonElement ancestorJson = element.get("ancestors");
+        if (ancestorJson == null || !ancestorJson.isJsonArray()) {
+            return ancestors;
+        }
+        for (JsonElement candidate : ancestorJson.getAsJsonArray()) {
+            if (!candidate.isJsonObject()) {
+                continue;
+            }
+            JsonObject ancestor = candidate.getAsJsonObject();
+            ancestors.add(new CaptureAncestor(getString(ancestor, "tag"), toLocators(ancestor)));
+        }
+        return ancestors;
+    }
+
+    private static List<String> toStringList(JsonObject json, String member) {
+        List<String> values = new ArrayList<>();
+        JsonElement array = json.get(member);
+        if (array == null || !array.isJsonArray()) {
+            return values;
+        }
+        for (JsonElement value : array.getAsJsonArray()) {
+            if (value.isJsonPrimitive()) {
+                values.add(value.getAsString());
+            }
+        }
+        return values;
     }
 
     private static List<CaptureLocator> toLocators(JsonObject container) {
@@ -247,6 +316,6 @@ public final class CaptureLogReader {
 
     private static String getString(JsonObject json, String member) {
         JsonElement value = json.get(member);
-        return value != null && !value.isJsonNull() ? value.getAsString() : null;
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : null;
     }
 }

@@ -96,6 +96,7 @@ package com.github.grossopa.selenium.recorder.codegen.capture;
 
 import com.github.grossopa.selenium.recorder.codegen.HamsterPageObjectGenerator;
 import com.github.grossopa.selenium.recorder.codegen.PageObjectGenerator;
+import com.github.grossopa.selenium.recorder.config.ComponentFramework;
 import com.github.grossopa.selenium.recorder.config.RecorderConfig;
 import com.github.grossopa.selenium.recorder.model.PageModel;
 import com.github.grossopa.selenium.recorder.page.PageIdentificationStrategy;
@@ -154,7 +155,22 @@ public class CaptureLogCodeGenerator {
      * @throws IOException when the capture log cannot be read
      */
     public List<PageModel> map(Path captureLogFile, PageIdentificationStrategy strategy) throws IOException {
-        return mapper.map(CaptureLogReader.read(captureLogFile), strategy);
+        return map(captureLogFile, strategy, ComponentFramework.HTML);
+    }
+
+    /**
+     * Reads the capture log and maps it into page models without generating source code, detecting components of
+     * the given framework from the captured class attributes.
+     *
+     * @param captureLogFile the JSONL capture log file
+     * @param strategy the strategy resolving which page a captured url belongs to
+     * @param framework the component framework used for the offline component detection
+     * @return the collected page models
+     * @throws IOException when the capture log cannot be read
+     */
+    public List<PageModel> map(Path captureLogFile, PageIdentificationStrategy strategy,
+            ComponentFramework framework) throws IOException {
+        return mapper.map(CaptureLogReader.read(captureLogFile), strategy, framework);
     }
 
     /**
@@ -168,6 +184,6 @@ public class CaptureLogCodeGenerator {
      */
     public List<Path> generate(Path captureLogFile, RecorderConfig config) throws IOException {
         requireNonNull(config, "config is required");
-        return generator.generate(map(captureLogFile, config.getPageStrategy()), config);
+        return generator.generate(map(captureLogFile, config.getPageStrategy(), config.getFramework()), config);
     }
 }

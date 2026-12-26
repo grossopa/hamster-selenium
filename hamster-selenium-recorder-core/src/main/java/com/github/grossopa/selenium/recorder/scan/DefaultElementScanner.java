@@ -171,7 +171,8 @@ public class DefaultElementScanner implements ElementScanner {
                 var rect = el.getBoundingClientRect();
                 var style = window.getComputedStyle(el);
                 var obj = {tagName: el.tagName.toLowerCase(),
-                    text: (el.innerText || '').trim().substring(0, maxTextLen), attributes: {},
+                    text: (el.textContent || '').replace(/\\s+/g, ' ').trim().substring(0, maxTextLen),
+                    attributes: {},
                     ancestor: null, siblingCount: 1, siblingIndex: 1, nameSiblingCounts: {}};
                 for (var j = 0; j < attrs.length; j++) {
                     var value = el.getAttribute(attrs[j]);
@@ -183,8 +184,9 @@ public class DefaultElementScanner implements ElementScanner {
                 var current = el.parentElement;
                 var childXpath = '';
                 var firstXpathSeg = '';
-                if (el.className && typeof el.className === 'string') {
-                    var cls = el.className.trim().split(/\\s+/);
+                var elementClass = el.getAttribute('class');
+                if (elementClass) {
+                    var cls = elementClass.trim().split(/\\s+/);
                     for (var c = 0; c < cls.length; c++) {
                         if (cls[c].length > 2 && !cls[c].startsWith('css-')) {
                             firstXpathSeg = "*[contains(@class,' " + cls[c] + " ')]";
@@ -212,8 +214,9 @@ public class DefaultElementScanner implements ElementScanner {
                     }
                     if (foundAnchor) break;
                     var seg = "*[local-name()='" + current.tagName.toLowerCase() + "']";
-                    if (current.className && typeof current.className === 'string') {
-                        var classes = current.className.trim().split(/\\s+/);
+                    var currentClass = current.getAttribute('class');
+                    if (currentClass) {
+                        var classes = currentClass.trim().split(/\\s+/);
                         for (var k = 0; k < classes.length; k++) {
                             if (classes[k].length > 2 && !classes[k].startsWith('css-')) {
                                 seg = "*[contains(@class,' " + classes[k] + " ')]";

@@ -94,7 +94,17 @@
  */
 package com.github.grossopa.selenium.recorder.codegen.capture;
 
+import com.github.grossopa.selenium.component.mui.config.MuiConfig;
 import com.github.grossopa.selenium.recorder.codegen.PageObjectNaming;
+import com.github.grossopa.selenium.recorder.component.AbstractComponentDefinition;
+import com.github.grossopa.selenium.recorder.component.ComponentClassMatcher;
+import com.github.grossopa.selenium.recorder.component.MatComponentDefinition;
+import com.github.grossopa.selenium.recorder.component.MatComponentDefinitions;
+import com.github.grossopa.selenium.recorder.component.MuiComponentDefinition;
+import com.github.grossopa.selenium.recorder.component.MuiComponentDefinitions;
+import com.github.grossopa.selenium.recorder.component.NonMdcMatComponentDefinitions;
+import com.github.grossopa.selenium.recorder.config.ComponentFramework;
+import com.github.grossopa.selenium.recorder.model.DetectedComponent;
 import com.github.grossopa.selenium.recorder.model.LocatorCandidate;
 import com.github.grossopa.selenium.recorder.model.LocatorType;
 import com.github.grossopa.selenium.recorder.model.PageElementModel;
@@ -102,15 +112,23 @@ import com.github.grossopa.selenium.recorder.model.PageModel;
 import com.github.grossopa.selenium.recorder.model.StateModel;
 import com.github.grossopa.selenium.recorder.page.PageIdentificationStrategy;
 import com.github.grossopa.selenium.recorder.page.PageRegistry;
+import jakarta.annotation.Nullable;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.github.grossopa.selenium.core.locator.By2.xpathBuilder;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -118,12 +136,25 @@ import static java.util.Objects.requireNonNull;
  * generator.
  *
  * <p>The page of an event is resolved from its frame url with the configured {@link PageIdentificationStrategy}, so
- * the captured interactions are grouped exactly like the manual recorder groups them. The best css locator of each
- * captured element becomes the page element locator and the field name is derived from the element id, name or
- * visible text. Repeated events on the same element are recorded once.</p>
+ * the captured interactions are grouped exactly like the manual recorder groups them. The first usable locator
+ * candidate of each captured element becomes the page element locator: a simple {@code #id} css candidate maps to
+ * {@code By.id}, a {@code text} candidate maps to a {@code normalize-space()} XPath (in the same form as the manual
+ * recorder's text strategy) and the positional css path is only the last resort. The field name is derived from the
+ * element id, name or visible text. Repeated events on the same element are recorded once.</p>
  *
  * <p>Events carrying a {@code stateHint} are grouped into the {@link StateModel} anchored by the state root locator,
- * so interactions inside a dialog or menu are generated as a nested state page object of the containing page.</p>
+ * so interactions inside a dialog or menu are generated as a nested state page object of the containing page.
+ * {@code inventory} events carry the key controls of a page snapshot without requiring an interaction; an inventory
+ * event without an element creates the state shell of a visible overlay even when no control inside it was used.</p>
+ *
+ * <p>State anchors are selected with page-wide uniqueness: a candidate shared by two distinct states (for example
+ * the generic {@code div[role="dialog"]} of two untagged dialogs) is skipped in favor of a unique candidate such as
+ * the captured css path, so opening one state does not make the other state appear visible.</p>
+ *
+ * <p>When a component is detected from an ancestor class (e.g. the span clicked inside a {@code MuiListItem-root}),
+ * the accessor locator is taken from that ancestor so the typed component wraps the component root instead of the
+ * clicked leaf. Schema version 3 logs carry no ancestor locators and therefore only type components whose root class
+ * is on the captured element itself.</p>
  *
  * @author Jack Yin
  * @since 1.19
@@ -134,42 +165,216 @@ public class CaptureLogPageMapper {
 
     private static final String LOCATOR_TYPE_CSS = "css";
     private static final String LOCATOR_TYPE_CSS_PATH = "cssPath";
+    private static final String LOCATOR_TYPE_TEXT = "text";
     private static final String FALLBACK_FIELD_NAME = "element";
     private static final String FALLBACK_STATE_NAME = "state";
     private static final int MAX_TEXT_FIELD_NAME_LENGTH = 40;
+    // The capture agent truncates recorded text at this length, so a candidate of this length may be incomplete.
+    private static final int MAX_TEXT_LOCATOR_LENGTH = 80;
     private static final Pattern SIMPLE_ID_SELECTOR = Pattern.compile("^#([A-Za-z_][A-Za-z0-9_-]*)$");
+    private static final MuiConfig MUI_CONFIG = new MuiConfig();
+    private static final List<MuiComponentDefinition> MUI_DEFINITIONS = MuiComponentDefinitions.defaults();
+    private static final List<MatComponentDefinition> MAT_DEFINITIONS = MatComponentDefinitions.defaults();
+    private static final List<MatComponentDefinition> MAT_NON_MDC_DEFINITIONS =
+            NonMdcMatComponentDefinitions.defaults();
 
     /**
-     * Maps the capture log into page models with the given page identification strategy.
+     * Maps the capture log into page models without component detection.
      *
      * @param log the capture log to map, must not be null
      * @param strategy the strategy resolving which page a captured url belongs to, must not be null
      * @return the collected page models, pages without captured elements have no entry
      */
     public List<PageModel> map(CaptureLog log, PageIdentificationStrategy strategy) {
+        return map(log, strategy, ComponentFramework.HTML);
+    }
+
+    /**
+     * Maps the capture log into page models with the given page identification strategy.
+     *
+     * <p>Elements whose captured class attributes match the configured component framework are detected as the
+     * corresponding component library type (e.g. {@code MuiButton-root} to {@code MuiButton}), so the page object
+     * generator emits typed component accessors instead of plain {@code WebComponent} methods. MUI, MAT and legacy
+     * MAT (MAT_NON_MDC) are supported; other frameworks yield plain web components.</p>
+     *
+     * @param log the capture log to map, must not be null
+     * @param strategy the strategy resolving which page a captured url belongs to, must not be null
+     * @param framework the component framework used for the offline component detection, must not be null
+     * @return the collected page models, pages without captured elements have no entry
+     */
+    public List<PageModel> map(CaptureLog log, PageIdentificationStrategy strategy, ComponentFramework framework) {
         requireNonNull(log, "log is required");
+        requireNonNull(framework, "framework is required");
         PageRegistry registry = new PageRegistry(requireNonNull(strategy, "strategy is required"));
+        List<? extends AbstractComponentDefinition> definitions = definitionsOf(framework);
+        Function<AbstractComponentDefinition, String> rootCssResolver = rootCssResolver(framework);
+        Map<String, Optional<DetectedComponent>> detectionCache = new HashMap<>();
+        Map<String, Map<String, LocatorCandidate>> stateAnchors = stateAnchors(log);
         for (CaptureEvent event : log.getEvents()) {
             CaptureElement element = event.getElement();
             if (element == null) {
+                addInventoryStateShell(event, registry, stateAnchors);
                 continue;
             }
-            LocatorCandidate locator = chooseLocator(element.getLocators());
+            ComponentMatch match = detect(element, definitions, rootCssResolver, detectionCache);
+            LocatorCandidate locator = match == null
+                    ? chooseLocator(element.getTag(), element.getLocators())
+                    : chooseLocator(match.tag(), match.locators());
+            if (locator == null) {
+                // The ancestor cannot be located; keep the leaf with a plain web component rather than typing a
+                // component that would wrap the wrong element.
+                match = null;
+                locator = chooseLocator(element.getTag(), element.getLocators());
+            }
             String pageUrl = resolvePageUrl(event);
             if (locator == null || pageUrl == null) {
                 continue;
             }
             PageModel page = registry.classify(pageUrl);
             CaptureState hint = event.getStateHint();
-            LocatorCandidate anchor = hint == null ? null : chooseLocator(hint.getLocators());
+            LocatorCandidate anchor = hint == null ? null : stateAnchor(pageUrl, hint, stateAnchors);
+            DetectedComponent detected = match == null ? null : match.component();
             if (anchor == null) {
-                addPageElement(page, element, locator);
+                addPageElement(page, element, locator, detected);
             } else {
                 StateModel state = stateOf(page, hint, anchor);
-                addElement(state.getElements(), state::addElement, element, locator);
+                addElement(state.getElements(), state::addElement, element, locator, detected);
             }
         }
         return registry.getPages();
+    }
+
+    private static void addInventoryStateShell(CaptureEvent event, PageRegistry registry,
+            Map<String, Map<String, LocatorCandidate>> stateAnchors) {
+        if (!CaptureEvent.TYPE_INVENTORY.equals(event.getType()) || event.getState() == null) {
+            return;
+        }
+        String pageUrl = resolvePageUrl(event);
+        if (pageUrl == null) {
+            return;
+        }
+        LocatorCandidate anchor = stateAnchor(pageUrl, event.getState(), stateAnchors);
+        if (anchor != null) {
+            stateOf(registry.classify(pageUrl), event.getState(), anchor);
+        }
+    }
+
+    private static Map<String, Map<String, LocatorCandidate>> stateAnchors(CaptureLog log) {
+        Map<String, Map<String, CaptureState>> statesByPage = new LinkedHashMap<>();
+        for (CaptureEvent event : log.getEvents()) {
+            String pageUrl = resolvePageUrl(event);
+            if (pageUrl == null) {
+                continue;
+            }
+            Map<String, CaptureState> states = statesByPage.computeIfAbsent(pageUrl, ignored -> new LinkedHashMap<>());
+            addState(states, event.getStateHint());
+            addState(states, event.getState());
+        }
+
+        Map<String, Map<String, LocatorCandidate>> anchorsByPage = new HashMap<>();
+        for (Map.Entry<String, Map<String, CaptureState>> entry : statesByPage.entrySet()) {
+            anchorsByPage.put(entry.getKey(), anchorMap(entry.getValue()));
+        }
+        return anchorsByPage;
+    }
+
+    private static Map<String, LocatorCandidate> anchorMap(Map<String, CaptureState> states) {
+        Map<String, Integer> candidateCounts = new HashMap<>();
+        for (CaptureState state : states.values()) {
+            for (CaptureLocator candidate : state.getLocators()) {
+                candidateCounts.merge(candidateKey(candidate), 1, Integer::sum);
+            }
+        }
+
+        Map<String, LocatorCandidate> anchors = new HashMap<>();
+        for (Map.Entry<String, CaptureState> entry : states.entrySet()) {
+            CaptureState state = entry.getValue();
+            List<CaptureLocator> uniqueCandidates = new ArrayList<>();
+            for (CaptureLocator candidate : state.getLocators()) {
+                if (candidateCounts.get(candidateKey(candidate)) == 1) {
+                    uniqueCandidates.add(candidate);
+                }
+            }
+            LocatorCandidate anchor = chooseLocator(state.getTag(), uniqueCandidates);
+            if (anchor == null) {
+                anchor = chooseLocator(state.getTag(), state.getLocators());
+            }
+            if (anchor != null) {
+                anchors.put(entry.getKey(), anchor);
+            }
+        }
+        return anchors;
+    }
+
+    private static void addState(Map<String, CaptureState> states, @Nullable CaptureState state) {
+        if (state != null) {
+            states.putIfAbsent(stateKey(state), state);
+        }
+    }
+
+    private static LocatorCandidate stateAnchor(String pageUrl, CaptureState state,
+            Map<String, Map<String, LocatorCandidate>> stateAnchors) {
+        Map<String, LocatorCandidate> pageAnchors = stateAnchors.get(pageUrl);
+        LocatorCandidate anchor = pageAnchors == null ? null : pageAnchors.get(stateKey(state));
+        return anchor != null ? anchor : chooseLocator(state.getTag(), state.getLocators());
+    }
+
+    private static String candidateKey(CaptureLocator candidate) {
+        return candidate.getType() + "|" + candidate.getValue();
+    }
+
+    private static List<? extends AbstractComponentDefinition> definitionsOf(ComponentFramework framework) {
+        return switch (framework) {
+            case MUI -> MUI_DEFINITIONS;
+            case MAT -> MAT_DEFINITIONS;
+            case MAT_NON_MDC -> MAT_NON_MDC_DEFINITIONS;
+            default -> List.of();
+        };
+    }
+
+    private static Function<AbstractComponentDefinition, String> rootCssResolver(ComponentFramework framework) {
+        return switch (framework) {
+            case MUI -> definition -> MUI_CONFIG.getRootCss(
+                    ((MuiComponentDefinition) definition).getComponentName());
+            case MAT, MAT_NON_MDC -> definition -> ((MatComponentDefinition) definition).getRootCssClass();
+            default -> definition -> null;
+        };
+    }
+
+    @Nullable
+    private static ComponentMatch detect(CaptureElement element,
+            List<? extends AbstractComponentDefinition> definitions,
+            Function<AbstractComponentDefinition, String> rootCssResolver,
+            Map<String, Optional<DetectedComponent>> detectionCache) {
+        if (definitions.isEmpty()) {
+            return null;
+        }
+        List<String> classes = element.getClasses();
+        for (int depth = 0; depth < classes.size(); depth++) {
+            String classAttribute = classes.get(depth);
+            if (StringUtils.isBlank(classAttribute)) {
+                continue;
+            }
+            Optional<DetectedComponent> matched = detectionCache.computeIfAbsent(classAttribute,
+                    candidate -> ComponentClassMatcher.match(candidate, definitions, rootCssResolver));
+            if (matched.isPresent()) {
+                return matchAtDepth(element, matched.get(), depth);
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static ComponentMatch matchAtDepth(CaptureElement element, DetectedComponent component, int depth) {
+        if (depth == 0) {
+            return new ComponentMatch(component, element.getTag(), element.getLocators());
+        }
+        List<CaptureAncestor> ancestors = element.getAncestors();
+        if (depth > ancestors.size()) {
+            return null;
+        }
+        CaptureAncestor ancestor = ancestors.get(depth - 1);
+        return new ComponentMatch(component, ancestor.getTag(), ancestor.getLocators());
     }
 
     private static String resolvePageUrl(CaptureEvent event) {
@@ -181,7 +386,7 @@ public class CaptureLogPageMapper {
         return lowerCase.startsWith("http://") || lowerCase.startsWith("https://") ? url : null;
     }
 
-    private static LocatorCandidate chooseLocator(List<CaptureLocator> candidates) {
+    private static LocatorCandidate chooseLocator(@Nullable String tag, List<CaptureLocator> candidates) {
         for (int index = 0; index < candidates.size(); index++) {
             CaptureLocator candidate = candidates.get(index);
             int priority = index * 10;
@@ -192,6 +397,14 @@ public class CaptureLogPageMapper {
                 }
                 return new LocatorCandidate(LocatorType.CSS_SELECTOR, candidate.getValue(), priority, "captured css");
             }
+            if (LOCATOR_TYPE_TEXT.equals(candidate.getType())) {
+                String text = candidate.getValue();
+                if (isXPathText(text)) {
+                    String xpath = xpathBuilder().anywhere(tag).normalizeSpace().exact(text).xpathString();
+                    return new LocatorCandidate(LocatorType.XPATH, xpath, priority, "captured text");
+                }
+                continue;
+            }
             if (LOCATOR_TYPE_CSS_PATH.equals(candidate.getType())) {
                 return new LocatorCandidate(LocatorType.CSS_SELECTOR, candidate.getValue(), priority,
                         "captured css path");
@@ -200,8 +413,18 @@ public class CaptureLogPageMapper {
         return null;
     }
 
+    /**
+     * Text candidates become XPath literals that the quote enrichment cannot represent when the text mixes single and
+     * double quotes, so such candidates are skipped like the manual recorder's text strategy does. Candidates that
+     * reach the recorded maximum length are skipped as well because they may have been truncated by the capture agent.
+     */
+    private static boolean isXPathText(String text) {
+        return StringUtils.isNotBlank(text) && !(text.contains("'") && text.contains("\""))
+                && !text.contains("\n") && !text.contains("\r") && text.length() < MAX_TEXT_LOCATOR_LENGTH;
+    }
+
     private static StateModel stateOf(PageModel page, CaptureState hint, LocatorCandidate anchor) {
-        String stateKey = anchor.getType() + ":" + anchor.getValue();
+        String stateKey = stateKey(hint);
         StateModel existing = page.findState(stateKey);
         if (existing != null) {
             return existing;
@@ -211,54 +434,60 @@ public class CaptureLogPageMapper {
         return state;
     }
 
-    private static void addPageElement(PageModel page, CaptureElement element, LocatorCandidate locator) {
-        String baseName = baseFieldName(element);
-        String fieldName = baseName;
-        int suffix = 2;
-        while (true) {
-            String candidateName = fieldName;
-            Optional<PageElementModel> existing = page.getElements().stream()
-                    .filter(candidate -> candidate.getFieldName().equals(candidateName)).findFirst();
-            if (existing.isPresent()) {
-                if (existing.get().getLocator().equals(locator)) {
-                    return;
-                }
-            } else if (!stateNameTaken(page, candidateName)) {
-                page.addElement(new PageElementModel(candidateName, locator, null));
-                return;
-            }
-            fieldName = baseName + suffix++;
+    // Mirrors the capture agent's state key: two plain role="dialog" anchors are only the same state when their
+    // business identity and container path also match.
+    private static String stateKey(CaptureState state) {
+        List<CaptureLocator> locators = state.getLocators();
+        String path = locators.isEmpty() ? "" : locators.get(locators.size() - 1).getValue();
+        List<String> parts = new ArrayList<>();
+        parts.add(StringUtils.defaultString(state.getId()));
+        parts.add(StringUtils.defaultString(state.getAriaLabel()));
+        if (StringUtils.isNotBlank(state.getTestId())) {
+            parts.add(state.getTestId());
+        }
+        parts.add(StringUtils.defaultString(state.getRole()));
+        parts.add(StringUtils.defaultString(path));
+        return String.join("|", parts);
+    }
+
+    private static void addPageElement(PageModel page, CaptureElement element, LocatorCandidate locator,
+            @Nullable DetectedComponent detected) {
+        String fieldName = resolveFieldName(page.getElements(), baseFieldName(element), locator,
+                candidate -> stateNameTaken(page, candidate));
+        if (fieldName != null) {
+            page.addElement(new PageElementModel(fieldName, locator, detected, false, element.getText()));
         }
     }
 
     private static void addElement(List<PageElementModel> elements, Consumer<PageElementModel> adder,
-            CaptureElement element, LocatorCandidate locator) {
-        String fieldName = resolveFieldName(elements, baseFieldName(element), locator);
+            CaptureElement element, LocatorCandidate locator, @Nullable DetectedComponent detected) {
+        String fieldName = resolveFieldName(elements, baseFieldName(element), locator, candidate -> false);
         if (fieldName != null) {
-            adder.accept(new PageElementModel(fieldName, locator, null));
+            adder.accept(new PageElementModel(fieldName, locator, detected, false, element.getText()));
         }
     }
 
     private static String resolveFieldName(List<PageElementModel> elements, String baseName,
-            LocatorCandidate locator) {
+            LocatorCandidate locator, Predicate<String> nameTaken) {
+        // Different leaves inside the same component root collapse into one accessor.
+        if (elements.stream().anyMatch(element -> element.getLocator().equals(locator))) {
+            return null;
+        }
         String fieldName = baseName;
         int suffix = 2;
         while (true) {
             String candidateName = fieldName;
-            Optional<PageElementModel> existing = elements.stream()
-                    .filter(candidate -> candidate.getFieldName().equals(candidateName)).findFirst();
-            if (existing.isEmpty()) {
+            if (elements.stream().noneMatch(element -> element.getFieldName().equals(candidateName))
+                    && !nameTaken.test(candidateName)) {
                 return fieldName;
-            }
-            if (existing.get().getLocator().equals(locator)) {
-                return null;
             }
             fieldName = baseName + suffix++;
         }
     }
 
     private static String baseStateName(CaptureState state) {
-        String rawName = StringUtils.firstNonBlank(state.getId(), state.getAriaLabel(), state.getRole());
+        String rawName = StringUtils.firstNonBlank(state.getId(), state.getAriaLabel(), state.getTestId(),
+                state.getRole());
         return rawName == null ? FALLBACK_STATE_NAME : PageObjectNaming.toMethodName(rawName);
     }
 
@@ -276,11 +505,16 @@ public class CaptureLogPageMapper {
     }
 
     private static String baseFieldName(CaptureElement element) {
-        String rawName = StringUtils.firstNonBlank(element.getId(), element.getName(), shortText(element.getText()));
+        String rawName = StringUtils.firstNonBlank(element.getId(), element.getName(), element.getTestId(),
+                shortText(element.getText()));
         return rawName == null ? FALLBACK_FIELD_NAME : PageObjectNaming.toMethodName(rawName);
     }
 
     private static String shortText(String text) {
         return StringUtils.isNotBlank(text) && text.strip().length() <= MAX_TEXT_FIELD_NAME_LENGTH ? text : null;
+    }
+
+    private record ComponentMatch(DetectedComponent component, @Nullable String tag,
+            List<CaptureLocator> locators) {
     }
 }

@@ -112,6 +112,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -174,6 +175,43 @@ class HamsterPageObjectGeneratorTest {
         assertTrue(code.contains("public WebComponent banner()"));
         assertTrue(code.contains("driver.findComponent(By.cssSelector(\"[data-testid=\\\"banner\\\"]\"))"));
         assertTrue(code.contains("import org.openqa.selenium.By;"));
+    }
+
+    @Test
+    void testGenerateElementJavadocWithCapturedText() throws IOException {
+        PageModel page = new PageModel("Home", "/");
+        page.addElement(new PageElementModel("saveChanges",
+                new LocatorCandidate(LocatorType.ID, "save", LocatorCandidate.PRIORITY_ID, "by id \"save\""),
+                muiTextField, false, "Save changes"));
+        page.addElement(new PageElementModel("banner",
+                new LocatorCandidate(LocatorType.CSS_SELECTOR, ".banner", LocatorCandidate.PRIORITY_CUSTOM_ATTRIBUTE,
+                        "by css"), null, false, null));
+
+        List<Path> files = testSubject.generate(List.of(page),
+                config(ComponentFramework.MUI, MuiVersion.V4));
+
+        assertEquals(1, files.size());
+        assertEquals(tempDir.resolve("com/example/po/HomePage.java"), files.get(0));
+        String code = Files.readString(files.get(0));
+        assertTrue(code.contains("* Finds the MuiTextField component \"saveChanges\" with text \"Save changes\"."),
+                code);
+        assertTrue(code.contains("* <p>Located by id \"save\".</p>"), code);
+        assertTrue(code.contains("* Finds the web component \"banner\"."), code);
+        assertTrue(code.contains("* <p>Located by css selector \".banner\".</p>"), code);
+    }
+
+    @Test
+    void testGenerateEscapesJavadocCommentTerminators() throws IOException {
+        PageModel page = new PageModel("User Login", "/user/login");
+        page.addElement(new PageElementModel("save",
+                new LocatorCandidate(LocatorType.CSS_SELECTOR, "#save*/x",
+                        LocatorCandidate.PRIORITY_CUSTOM_ATTRIBUTE, "by css"), null, false, "Save */ now"));
+
+        String code = generateAndRead(config(ComponentFramework.HTML, MuiVersion.V4), page);
+
+        assertTrue(code.contains("with text \"Save *&#47; now\""), code);
+        assertTrue(code.contains("css selector \"#save*&#47;x\""), code);
+        assertFalse(code.contains("* Finds the web component \"save\" with text \"Save */ now\"."), code);
     }
 
     @Test

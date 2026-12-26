@@ -112,6 +112,7 @@ public class PageElementModel {
     private final LocatorCandidate locator;
     private final DetectedComponent detectedComponent;
     private final boolean list;
+    private final String text;
 
     /**
      * Constructs a single-element instance with field name, chosen locator and optionally the detected component.
@@ -121,7 +122,7 @@ public class PageElementModel {
      * @param detectedComponent the detected component, null if the element is treated as plain web component
      */
     public PageElementModel(String fieldName, LocatorCandidate locator, @Nullable DetectedComponent detectedComponent) {
-        this(fieldName, locator, detectedComponent, false);
+        this(fieldName, locator, detectedComponent, false, null);
     }
 
     /**
@@ -138,10 +139,27 @@ public class PageElementModel {
      */
     public PageElementModel(String fieldName, LocatorCandidate locator, @Nullable DetectedComponent detectedComponent,
             boolean list) {
+        this(fieldName, locator, detectedComponent, list, null);
+    }
+
+    /**
+     * Constructs an instance with all element details, including the captured text rendered into the generated
+     * Javadoc.
+     *
+     * @param fieldName the field/method name in the generated page object, must not be null
+     * @param locator the chosen locator candidate, must not be null
+     * @param detectedComponent the detected component, null if the element is treated as plain web component
+     * @param list whether this element represents a list of components found by {@code findComponents()}
+     * @param text the visible text of the element, null if absent
+     * @since 1.19
+     */
+    public PageElementModel(String fieldName, LocatorCandidate locator, @Nullable DetectedComponent detectedComponent,
+            boolean list, @Nullable String text) {
         this.fieldName = requireNonNull(fieldName);
         this.locator = requireNonNull(locator);
         this.detectedComponent = detectedComponent;
         this.list = list;
+        this.text = text;
     }
 
     /**
@@ -182,9 +200,20 @@ public class PageElementModel {
         return list;
     }
 
+    /**
+     * Gets the visible text of the element captured from the page, rendered into the generated method Javadoc.
+     *
+     * @return the visible text, null if absent
+     * @since 1.19
+     */
+    @Nullable
+    public String getText() {
+        return text;
+    }
+
     @Override
     public String toString() {
         return "PageElementModel{" + "fieldName='" + fieldName + '\'' + ", locator=" + locator
-                + ", detectedComponent=" + detectedComponent + ", list=" + list + '}';
+                + ", detectedComponent=" + detectedComponent + ", list=" + list + ", text='" + text + '\'' + '}';
     }
 }

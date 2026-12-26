@@ -97,20 +97,30 @@ package com.github.grossopa.selenium.recorder.codegen.capture;
 import jakarta.annotation.Nullable;
 
 /**
- * One captured user interaction event of the in-page capture agent, e.g. a click, input, change or submit.
+ * One event of the in-page capture agent, e.g. a click, input, change or submit interaction.
  *
- * <p>The recorded input values are intentionally not part of this model because page object methods only carry
- * locators; replaying values belongs to the test data of the replay engine.</p>
+ * <p>Since schema version 2 an event carries the recorded {@code value} (masked password inputs are recorded as
+ * {@code "[MASKED]"}) and checkbox or radio changes the {@code checked} state, which the replay engine uses to
+ * re-execute the interaction. Page object generation only consumes the locators and ignores these members.</p>
  *
- * <p>Since capture log schema version 2 an event may carry the {@code stateHint}: the overlay state (e.g. an open
- * dialog) the event target belongs to. A {@code state} event marks a change of the topmost overlay state and holds
- * the new state anchor in {@link #getState()}, or {@code null} when all overlays are closed.</p>
+ * <p>Since capture log schema version 2 an event may also carry the {@code stateHint}: the overlay state (e.g. an
+ * open dialog) the event target belongs to. A {@code state} event marks a change of the topmost overlay state and
+ * holds the new state anchor in {@link #getState()}, or {@code null} when all overlays are closed.</p>
+ *
+ * <p>Since schema version 5 an {@code inventory} event records a page control that was not interacted with. It
+ * carries the element and, when inside an overlay, the state hint like an interaction event. An inventory event
+ * without an element carries only a state anchor and represents an empty overlay state.</p>
  *
  * @author Jack Yin
  * @since 1.19
  * @see CaptureLog
  */
 public class CaptureEvent {
+
+    /**
+     * The event type of a page inventory entry.
+     */
+    public static final String TYPE_INVENTORY = "inventory";
 
     private final String type;
     private final long timestamp;
@@ -119,6 +129,9 @@ public class CaptureEvent {
     private final CaptureElement element;
     private final CaptureState state;
     private final CaptureState stateHint;
+    private final String value;
+    private final Boolean checked;
+    private final Integer button;
 
     /**
      * Constructs an instance with the captured event attributes without state anchors.
@@ -151,6 +164,52 @@ public class CaptureEvent {
      */
     public CaptureEvent(String type, long timestamp, @Nullable String url, @Nullable String frameUrl,
             @Nullable CaptureElement element, @Nullable CaptureState state, @Nullable CaptureState stateHint) {
+        this(type, timestamp, url, frameUrl, element, state, stateHint, null, null);
+    }
+
+    /**
+     * Constructs an instance with the captured event attributes, state anchors and recorded input value.
+     *
+     * @param type the event type, e.g. {@code click}, {@code input}, {@code change}, {@code submit} or {@code state},
+     * must not be null
+     * @param timestamp the epoch milliseconds when the event happened in the browser
+     * @param url the url of the document when the event happened, may be null
+     * @param frameUrl the frame url assigned by the collector, may be null
+     * @param element the target element of the event, null for events without an element such as navigation
+     * @param state the anchor carried by a {@code state} event, null when the event is not a state change or all
+     * overlays are closed
+     * @param stateHint the overlay state the event target belongs to, null if the event happened outside any state
+     * @param value the recorded value of the event, {@code "[MASKED]"} for sensitive inputs, null if absent
+     * @param checked the recorded checked state of a checkbox or radio change, null if not applicable
+     * @since 1.19
+     */
+    public CaptureEvent(String type, long timestamp, @Nullable String url, @Nullable String frameUrl,
+            @Nullable CaptureElement element, @Nullable CaptureState state, @Nullable CaptureState stateHint,
+            @Nullable String value, @Nullable Boolean checked) {
+        this(type, timestamp, url, frameUrl, element, state, stateHint, value, checked, null);
+    }
+
+    /**
+     * Constructs an instance with the captured event attributes, state anchors, recorded input value and mouse
+     * button.
+     *
+     * @param type the event type, e.g. {@code click}, {@code input}, {@code change}, {@code submit} or {@code state},
+     * must not be null
+     * @param timestamp the epoch milliseconds when the event happened in the browser
+     * @param url the url of the document when the event happened, may be null
+     * @param frameUrl the frame url assigned by the collector, may be null
+     * @param element the target element of the event, null for events without an element such as navigation
+     * @param state the anchor carried by a {@code state} event, null when the event is not a state change or all
+     * overlays are closed
+     * @param stateHint the overlay state the event target belongs to, null if the event happened outside any state
+     * @param value the recorded value of the event, {@code "[MASKED]"} for sensitive inputs, null if absent
+     * @param checked the recorded checked state of a checkbox or radio change, null if not applicable
+     * @param button the mouse button of a click, 0 for the primary button, null if not recorded
+     * @since 1.19
+     */
+    public CaptureEvent(String type, long timestamp, @Nullable String url, @Nullable String frameUrl,
+            @Nullable CaptureElement element, @Nullable CaptureState state, @Nullable CaptureState stateHint,
+            @Nullable String value, @Nullable Boolean checked, @Nullable Integer button) {
         this.type = type;
         this.timestamp = timestamp;
         this.url = url;
@@ -158,6 +217,9 @@ public class CaptureEvent {
         this.element = element;
         this.state = state;
         this.stateHint = stateHint;
+        this.value = value;
+        this.checked = checked;
+        this.button = button;
     }
 
     /**
@@ -209,7 +271,7 @@ public class CaptureEvent {
     }
 
     /**
-     * Gets the state anchor carried by a {@code state} event.
+     * Gets the state anchor carried by a {@code state} event or by an empty {@code inventory} state shell.
      *
      * @return the new top state anchor, null when the event is not a state change or all overlays are closed
      */
@@ -226,5 +288,35 @@ public class CaptureEvent {
     @Nullable
     public CaptureState getStateHint() {
         return stateHint;
+    }
+
+    /**
+     * Gets the recorded value of the event.
+     *
+     * @return the recorded value, {@code "[MASKED]"} for sensitive inputs, null if absent
+     */
+    @Nullable
+    public String getValue() {
+        return value;
+    }
+
+    /**
+     * Gets the recorded checked state of a checkbox or radio change.
+     *
+     * @return the recorded checked state, null if the event is not a checkbox or radio change
+     */
+    @Nullable
+    public Boolean getChecked() {
+        return checked;
+    }
+
+    /**
+     * Gets the mouse button of a click.
+     *
+     * @return 0 for the primary button, 1 for the middle button, 2 for the secondary button, null if not recorded
+     */
+    @Nullable
+    public Integer getButton() {
+        return button;
     }
 }

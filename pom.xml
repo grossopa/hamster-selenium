@@ -147,6 +147,8 @@
     <module>hamster-selenium-recorder-core</module>
     <module>hamster-selenium-recorder-cli</module>
     <module>hamster-selenium-recorder-capture</module>
+    <module>hamster-selenium-recorder-observer</module>
+    <module>hamster-selenium-recorder-mcp</module>
     <module>hamster-playwright-core</module>
     <module>hamster-playwright-component-html</module>
     <module>hamster-playwright-component-materialui</module>
@@ -252,6 +254,12 @@
       <dependency>
         <groupId>com.github.grossopa</groupId>
         <artifactId>hamster-selenium-recorder-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>com.github.grossopa</groupId>
+        <artifactId>hamster-selenium-recorder-capture</artifactId>
         <version>${project.version}</version>
       </dependency>
 
@@ -439,6 +447,12 @@
   <build>
     <pluginManagement>
       <plugins>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>${exec-maven-plugin.version}</version>
+        </plugin>
+
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-source-plugin</artifactId>

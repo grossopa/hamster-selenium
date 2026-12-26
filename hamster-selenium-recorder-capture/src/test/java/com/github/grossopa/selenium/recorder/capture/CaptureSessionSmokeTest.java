@@ -146,6 +146,7 @@ class CaptureSessionSmokeTest {
               <option value="blue">Blue</option>
             </select>
             <button id="save">Save</button>
+            <button id="nested"><span id="nested-label">Nested</span></button>
             <button id="open-dialog">Open</button>
             <div id="smoke-dialog" role="dialog" style="display: none" aria-label="Smoke Dialog">
               <input id="dialog-note" name="note" type="text">
@@ -206,8 +207,46 @@ class CaptureSessionSmokeTest {
             driver.findElement(By.id("password")).sendKeys("s3cret");
             new Select(driver.findElement(By.id("color"))).selectByValue("blue");
             driver.findElement(By.id("save")).click();
+            driver.findElement(By.id("nested-label")).click();
             driver.findElement(By.id("open-dialog")).click();
-            Thread.sleep(300);
+            Thread.sleep(800);
+            session.setPaused(true);
+            driver.findElement(By.id("save")).click();
+            // Let the automatic click flush while the collector is paused; it must be dropped.
+            Thread.sleep(700);
+            session.captureSnapshot();
+            List<JsonObject> inventory = session.captureInventory();
+            assertTrue(inventory.stream().anyMatch(event -> "inventory".equals(typeOf(event))
+                            && hasLocator(event, "#name")),
+                    "page inventory must contain the untouched name field, captured: " + inventory);
+            assertTrue(inventory.stream().anyMatch(event -> "inventory".equals(typeOf(event))
+                            && event.has("state") && hasStateWithLocator(event, "#smoke-dialog")),
+                    "page inventory must contain the open dialog state shell, captured: " + inventory);
+            assertTrue(inventory.stream().anyMatch(event -> "inventory".equals(typeOf(event))
+                            && hasLocator(event, "#dialog-note")
+                            && stateHintHasLocator(event, "#smoke-dialog")),
+                    "page inventory must contain the dialog controls with the state hint, captured: " + inventory);
+
+            List<JsonObject> scoped = session.captureInventory(CaptureLocator.css("#smoke-dialog"));
+            assertTrue(scoped.stream().anyMatch(event -> "inventory".equals(typeOf(event))
+                            && event.has("state") && hasStateWithLocator(event, "#smoke-dialog")),
+                    "scoped inventory must contain the dialog state shell, captured: " + scoped);
+            assertTrue(scoped.stream().anyMatch(event -> "inventory".equals(typeOf(event))
+                            && hasLocator(event, "#dialog-note")
+                            && stateHintHasLocator(event, "#smoke-dialog")),
+                    "scoped inventory must contain dialog controls, captured: " + scoped);
+            assertTrue(scoped.stream().anyMatch(event -> "inventory".equals(typeOf(event))
+                            && hasLocator(event, "#dialog-ok")),
+                    "scoped inventory must contain the dialog button, captured: " + scoped);
+            assertTrue(scoped.stream().noneMatch(event -> "inventory".equals(typeOf(event))
+                            && hasLocator(event, "#name")),
+                    "scoped inventory must exclude controls outside the dialog, captured: " + scoped);
+            assertTrue(session.captureInventory(CaptureLocator.css("#missing-scope")).isEmpty(),
+                    "a missing scope must produce no inventory events");
+            assertTrue(session.captureInventory(CaptureLocator.tagName("button")).isEmpty(),
+                    "a scope matching multiple elements must produce no inventory events");
+
+            session.setPaused(false);
             driver.findElement(By.id("dialog-note")).sendKeys("dialog note");
             driver.findElement(By.id("dialog-ok")).click();
             Thread.sleep(1500);
@@ -223,6 +262,9 @@ class CaptureSessionSmokeTest {
         assertTrue(events.stream().anyMatch(event -> "click".equals(typeOf(event))
                         && hasLocator(event, "#save")),
                 "click on #save expected");
+        assertTrue(events.stream().anyMatch(this::isNestedLabelClick),
+                "click on the label inside the button must carry the button ancestor locator, captured: "
+                        + summarize(events));
         assertTrue(events.stream().anyMatch(event -> "input".equals(typeOf(event))
                         && "Jack".equals(valueOf(event))),
                 "input with the typed value expected");
@@ -242,6 +284,12 @@ class CaptureSessionSmokeTest {
         assertTrue(events.stream().anyMatch(event -> "click".equals(typeOf(event))
                         && hasLocator(event, "#open-dialog") && !hasStateHint(event)),
                 "the click opening the dialog must stay page level, captured: " + summarize(events));
+        assertTrue(events.stream().anyMatch(event -> "snapshot".equals(typeOf(event))
+                        && hasStateWithLocator(event, "#smoke-dialog")),
+                "manual snapshot of the open dialog expected, captured: " + summarize(events));
+        assertEquals(1, events.stream().filter(event -> "click".equals(typeOf(event))
+                        && hasLocator(event, "#save")).count(),
+                "the click made while paused must not be recorded, captured: " + summarize(events));
         assertEquals("session", typeOf(events.get(0)), "the first log line must be the session header");
     }
 
@@ -250,12 +298,38 @@ class CaptureSessionSmokeTest {
                 && locatorsContain(event.getAsJsonObject("state"), "#smoke-dialog");
     }
 
+    private boolean isNestedLabelClick(JsonObject event) {
+        if (!"click".equals(typeOf(event)) || !event.has("element") || event.get("element").isJsonNull()) {
+            return false;
+        }
+        JsonObject element = event.getAsJsonObject("element");
+        if (!"span".equals(getString(element, "tag")) || !element.has("ancestors")
+                || !element.get("ancestors").isJsonArray()) {
+            return false;
+        }
+        for (JsonElement ancestor : element.getAsJsonArray("ancestors")) {
+            if (!ancestor.isJsonObject()) {
+                continue;
+            }
+            JsonObject candidate = ancestor.getAsJsonObject();
+            if ("button".equals(getString(candidate, "tag")) && locatorsContain(candidate, "Nested")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean isDialogStateClosed(JsonObject event) {
         return "state".equals(typeOf(event)) && event.has("state") && event.get("state").isJsonNull();
     }
 
     private static boolean hasStateHint(JsonObject event) {
         return event.has("stateHint") && !event.get("stateHint").isJsonNull();
+    }
+
+    private static boolean hasStateWithLocator(JsonObject event, String expected) {
+        return event.has("state") && !event.get("state").isJsonNull()
+                && locatorsContain(event.getAsJsonObject("state"), expected);
     }
 
     private static boolean stateHintHasLocator(JsonObject event, String expected) {
@@ -290,6 +364,10 @@ class CaptureSessionSmokeTest {
     private static String valueOf(JsonObject event) {
         return event.has("value") && !event.get("value").isJsonNull()
                 ? event.get("value").getAsString() : null;
+    }
+
+    private static String getString(JsonObject owner, String member) {
+        return owner.has(member) && owner.get(member).isJsonPrimitive() ? owner.get(member).getAsString() : null;
     }
 
     private static boolean hasLocator(JsonObject event, String expected) {

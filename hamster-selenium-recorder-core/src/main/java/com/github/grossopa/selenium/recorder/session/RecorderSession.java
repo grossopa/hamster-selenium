@@ -277,7 +277,8 @@ public class RecorderSession implements AutoCloseable {
             }
         }
 
-        PageElementModel element = new PageElementModel(fieldName, locator, scanned.getDetectedComponent());
+        PageElementModel element = new PageElementModel(fieldName, locator, scanned.getDetectedComponent(), false,
+                scanned.getText());
         if (!page.addElement(element)) {
             throw new IllegalArgumentException("Field name already exists in page " + page.getName() + ": " + fieldName);
         }

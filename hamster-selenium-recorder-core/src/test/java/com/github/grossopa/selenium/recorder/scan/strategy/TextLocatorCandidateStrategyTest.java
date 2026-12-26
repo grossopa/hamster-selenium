@@ -144,9 +144,16 @@ class TextLocatorCandidateStrategyTest {
     }
 
     @Test
-    void testToCandidatesWithTextAtMaxLength() {
+    void testToCandidatesWithTextAtMaxLengthIsRejectedAsPossiblyTruncated() {
         String exactText = "a".repeat(DefaultElementScanner.MAX_TEXT_LENGTH);
         List<LocatorCandidate> result = testSubject.toCandidates(0, "button", Map.of(), exactText);
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void testToCandidatesJustBelowMaxLengthIsAccepted() {
+        String text = "a".repeat(DefaultElementScanner.MAX_TEXT_LENGTH - 1);
+        List<LocatorCandidate> result = testSubject.toCandidates(0, "button", Map.of(), text);
         assertEquals(1, result.size());
     }
 }

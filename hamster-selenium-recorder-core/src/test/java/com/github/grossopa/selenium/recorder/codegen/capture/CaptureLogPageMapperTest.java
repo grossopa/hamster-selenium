@@ -94,6 +94,7 @@
  */
 package com.github.grossopa.selenium.recorder.codegen.capture;
 
+import com.github.grossopa.selenium.recorder.config.ComponentFramework;
 import com.github.grossopa.selenium.recorder.model.LocatorType;
 import com.github.grossopa.selenium.recorder.model.PageElementModel;
 import com.github.grossopa.selenium.recorder.model.PageModel;
@@ -104,6 +105,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -115,6 +117,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CaptureLogPageMapperTest {
 
     private final CaptureLogPageMapper testSubject = new CaptureLogPageMapper();
+
+    @Test
+    void mapsTextCandidateToNormalizedXpathInsteadOfCssPath() {
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", element("button", null, null, "Save changes",
+                        new CaptureLocator("text", "Save changes"), cssPath("form > button:nth-of-type(2)")))));
+
+        List<PageModel> pages = testSubject.map(log, new ContextPathPageStrategy());
+
+        PageElementModel save = pages.get(0).getElements().get(0);
+        assertEquals("saveChanges", save.getFieldName());
+        assertEquals(LocatorType.XPATH, save.getLocator().getType());
+        assertEquals("//button[normalize-space()=\"Save changes\"]", save.getLocator().getValue());
+    }
+
+    @Test
+    void keepsCssPathWhenTextCandidateCannotBecomeXpath() {
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", element("button", null, null, "Don't \"stop\"",
+                        new CaptureLocator("text", "Don't \"stop\""), cssPath("form > button:nth-of-type(2)")))));
+
+        List<PageModel> pages = testSubject.map(log, new ContextPathPageStrategy());
+
+        PageElementModel button = pages.get(0).getElements().get(0);
+        assertEquals(LocatorType.CSS_SELECTOR, button.getLocator().getType());
+        assertEquals("form > button:nth-of-type(2)", button.getLocator().getValue());
+    }
 
     @Test
     void mapsPageAndDeduplicatesRepeatedEvents() {
@@ -176,6 +205,123 @@ class CaptureLogPageMapperTest {
     }
 
     @Test
+    void detectsMuiComponentsFromCapturedClassAttributes() {
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", elementWithClasses("button", "open-dialog", null, "Open dialog",
+                        List.of("MuiButtonBase-root MuiButton-root MuiButton-outlined", "MuiStack-root"),
+                        css("#open-dialog"))),
+                event("click", "https://example.com/", elementWithClasses("button", "plain", null, "Plain",
+                        List.of("btn primary"), css("#plain")))));
+
+        List<PageModel> pages = testSubject.map(log, new ContextPathPageStrategy(), ComponentFramework.MUI);
+
+        PageElementModel button = pages.get(0).getElements().get(0);
+        assertEquals("MuiButton", button.getDetectedComponent().getTypeName());
+        assertEquals("toButton", button.getDetectedComponent().getFactoryMethodName());
+        assertEquals("Open dialog", button.getText());
+        assertNull(pages.get(0).getElements().get(1).getDetectedComponent());
+
+        List<PageModel> htmlPages = testSubject.map(log, new ContextPathPageStrategy());
+        assertNull(htmlPages.get(0).getElements().get(0).getDetectedComponent());
+    }
+
+    @Test
+    void locatesAncestorDetectedComponentAtTheAncestor() {
+        CaptureElement label = new CaptureElement("span", null, null, "username@gmail.com",
+                List.of("MuiTypography-root MuiListItemText-primary", "MuiListItem-root"),
+                List.of(new CaptureAncestor("li", List.of(
+                        new CaptureLocator("text", "username@gmail.com"),
+                        new CaptureLocator("cssPath", "div > ul > li:nth-of-type(1)")))),
+                List.of(new CaptureLocator("cssPath", "div > ul > li:nth-of-type(1) > div > span")));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", label)));
+
+        PageElementModel item = testSubject.map(log, new ContextPathPageStrategy(), ComponentFramework.MUI)
+                .get(0).getElements().get(0);
+
+        assertEquals("MuiListItem", item.getDetectedComponent().getTypeName());
+        assertEquals("toListItem", item.getDetectedComponent().getFactoryMethodName());
+        assertEquals("usernameGmailCom", item.getFieldName());
+        assertEquals("username@gmail.com", item.getText());
+        assertEquals(LocatorType.XPATH, item.getLocator().getType());
+        assertEquals("//li[normalize-space()=\"username@gmail.com\"]", item.getLocator().getValue());
+    }
+
+    @Test
+    void typesTextFieldAtItsRootAncestor() {
+        CaptureElement input = new CaptureElement("input", "email", "email", null,
+                List.of("MuiInputBase-input", "MuiInputBase-root", "MuiFormControl-root MuiTextField-root"),
+                List.of(
+                        new CaptureAncestor("div", List.of(cssPath("div > div:nth-of-type(1)"))),
+                        new CaptureAncestor("div", List.of(cssPath("form > div:nth-of-type(1)")))),
+                List.of(new CaptureLocator("css", "#email")));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", input)));
+
+        PageElementModel email = testSubject.map(log, new ContextPathPageStrategy(), ComponentFramework.MUI)
+                .get(0).getElements().get(0);
+
+        assertEquals("MuiTextField", email.getDetectedComponent().getTypeName());
+        assertEquals("toTextField", email.getDetectedComponent().getFactoryMethodName());
+        assertEquals("email", email.getFieldName());
+        assertEquals(LocatorType.CSS_SELECTOR, email.getLocator().getType());
+        assertEquals("form > div:nth-of-type(1)", email.getLocator().getValue());
+    }
+
+    @Test
+    void doesNotTypeAncestorDetectedComponentsWithoutCapturedAncestors() {
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", elementWithClasses("span", null, null, "username@gmail.com",
+                        List.of("MuiTypography-root", "MuiListItem-root"),
+                        cssPath("div > ul > li:nth-of-type(1) > span")))));
+
+        PageElementModel span = testSubject.map(log, new ContextPathPageStrategy(), ComponentFramework.MUI)
+                .get(0).getElements().get(0);
+
+        assertNull(span.getDetectedComponent());
+        assertEquals(LocatorType.CSS_SELECTOR, span.getLocator().getType());
+        assertEquals("div > ul > li:nth-of-type(1) > span", span.getLocator().getValue());
+    }
+
+    @Test
+    void fallsBackToLeafWhenAncestorHasNoUsableLocator() {
+        CaptureElement span = new CaptureElement("span", null, null, "username@gmail.com",
+                List.of("MuiTypography-root", "MuiListItem-root"),
+                List.of(new CaptureAncestor("li", List.of(new CaptureLocator("role", "button")))),
+                List.of(new CaptureLocator("cssPath", "div > ul > li:nth-of-type(1) > span")));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", span)));
+
+        PageElementModel element = testSubject.map(log, new ContextPathPageStrategy(), ComponentFramework.MUI)
+                .get(0).getElements().get(0);
+
+        assertNull(element.getDetectedComponent());
+        assertEquals("div > ul > li:nth-of-type(1) > span", element.getLocator().getValue());
+    }
+
+    @Test
+    void deduplicatesDifferentLeavesInsideTheSameComponentRoot() {
+        CaptureAncestor root = new CaptureAncestor("li", List.of(css("#item")));
+        CaptureElement first = new CaptureElement("span", null, null, "First item",
+                List.of("MuiListItemText-primary", "MuiListItem-root"), List.of(root),
+                List.of(cssPath("div > ul > li:nth-of-type(1) > span")));
+        CaptureElement second = new CaptureElement("span", null, null, "Second item",
+                List.of("MuiListItemText-secondary", "MuiListItem-root"), List.of(root),
+                List.of(cssPath("div > ul > li:nth-of-type(1) > div")));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", first),
+                event("click", "https://example.com/", second)));
+
+        List<PageElementModel> elements = testSubject.map(log, new ContextPathPageStrategy(),
+                ComponentFramework.MUI).get(0).getElements();
+
+        assertEquals(1, elements.size());
+        assertEquals("firstItem", elements.get(0).getFieldName());
+        assertEquals(LocatorType.ID, elements.get(0).getLocator().getType());
+        assertEquals("item", elements.get(0).getLocator().getValue());
+    }
+
+    @Test
     void groupsStateHintEventsIntoStateModel() {
         CaptureState hint = state("div", "smoke-dialog", "dialog", "Smoke Dialog", css("#smoke-dialog"));
         CaptureLog log = new CaptureLog("chrome", null, List.of(
@@ -196,7 +342,7 @@ class CaptureLogPageMapperTest {
 
         StateModel state = page.getStates().get(0);
         assertEquals("smokeDialog", state.getName());
-        assertEquals("ID:smoke-dialog", state.getStateKey());
+        assertEquals("smoke-dialog|Smoke Dialog|dialog|#smoke-dialog", state.getStateKey());
         assertEquals(LocatorType.ID, state.getAnchor().getType());
         assertEquals("smoke-dialog", state.getAnchor().getValue());
         assertEquals(List.of("dialogNote", "dialogOk"),
@@ -220,6 +366,58 @@ class CaptureLogPageMapperTest {
     }
 
     @Test
+    void keepsDistinctDialogsWithTheSameRoleAsSeparateStates() {
+        CaptureState first = state("div", null, "dialog", null, cssPath("#first-dialog"));
+        CaptureState second = state("div", null, "dialog", null, cssPath("#second-dialog"));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                eventWithHint("click", "https://example.com/", element("button", "first-ok", null, null,
+                        css("#first-ok")), first),
+                eventWithHint("click", "https://example.com/", element("button", "second-ok", null, null,
+                        css("#second-ok")), second)));
+
+        List<PageModel> pages = testSubject.map(log, new ContextPathPageStrategy());
+
+        assertEquals(2, pages.get(0).getStates().size());
+        assertEquals(List.of("dialog", "dialog2"),
+                pages.get(0).getStates().stream().map(StateModel::getName).toList());
+        assertEquals(List.of("||dialog|#first-dialog", "||dialog|#second-dialog"),
+                pages.get(0).getStates().stream().map(StateModel::getStateKey).toList());
+    }
+
+    @Test
+    void detectsMatComponentsForMdcAndLegacyFrameworks() {
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", elementWithClasses("button", "mdc", null, null,
+                        List.of("mat-mdc-button-base mat-mdc-button"), css("#mdc"))),
+                event("click", "https://example.com/", elementWithClasses("div", "legacy", null, null,
+                        List.of("mat-accordion"), css("#legacy")))));
+
+        PageModel mdcPage = testSubject.map(log, new ContextPathPageStrategy(), ComponentFramework.MAT).get(0);
+        assertEquals("MatButton", mdcPage.getElements().get(0).getDetectedComponent().getTypeName());
+        assertEquals("toButton", mdcPage.getElements().get(0).getDetectedComponent().getFactoryMethodName());
+
+        PageModel legacyPage = testSubject.map(log, new ContextPathPageStrategy(),
+                ComponentFramework.MAT_NON_MDC).get(0);
+        assertEquals("MatAccordion", legacyPage.getElements().get(1).getDetectedComponent().getTypeName());
+
+        PageModel htmlPage = testSubject.map(log, new ContextPathPageStrategy(), ComponentFramework.ANTD).get(0);
+        assertTrue(htmlPage.getElements().stream().allMatch(element -> element.getDetectedComponent() == null));
+    }
+
+    @Test
+    void skipsTextCandidatesAtTheTruncationLimit() {
+        String text = "a".repeat(80);
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                event("click", "https://example.com/", element("button", null, null, text,
+                        new CaptureLocator("text", text), cssPath("button:nth-of-type(1)")))));
+
+        PageElementModel button = testSubject.map(log, new ContextPathPageStrategy()).get(0).getElements().get(0);
+
+        assertEquals(LocatorType.CSS_SELECTOR, button.getLocator().getType());
+        assertEquals("button:nth-of-type(1)", button.getLocator().getValue());
+    }
+
+    @Test
     void avoidsStateNameCollisionWithPageElements() {
         CaptureState hint = state("div", null, "dialog", null, css(".dialog"));
         CaptureLog log = new CaptureLog("chrome", null, List.of(
@@ -236,12 +434,113 @@ class CaptureLogPageMapperTest {
     }
 
     @Test
+    void mapsPageInventoryWithoutInteractions() {
+        CaptureState hint = state("div", "smoke-dialog", "dialog", "Smoke Dialog", css("#smoke-dialog"));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                inventoryEvent("https://example.com/", element("button", "open-dialog", null, "Open",
+                        css("#open-dialog"))),
+                inventoryStateEvent("https://example.com/", hint),
+                inventoryEvent("https://example.com/", element("input", "dialog-note", null, null,
+                        css("#dialog-note")), hint),
+                inventoryEvent("https://example.com/", element("button", "dialog-ok", null, "OK",
+                        css("#dialog-ok")), hint)));
+
+        PageModel page = testSubject.map(log, new ContextPathPageStrategy()).get(0);
+
+        assertEquals(List.of("openDialog"),
+                page.getElements().stream().map(PageElementModel::getFieldName).toList());
+        assertEquals(1, page.getStates().size());
+        StateModel state = page.getStates().get(0);
+        assertEquals("smokeDialog", state.getName());
+        assertEquals(List.of("dialogNote", "dialogOk"),
+                state.getElements().stream().map(PageElementModel::getFieldName).toList());
+    }
+
+    @Test
+    void createsStateShellFromInventoryEvenWhenEmpty() {
+        CaptureState hint = state("div", "empty-dialog", "dialog", "Empty Dialog", css("#empty-dialog"));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                inventoryStateEvent("https://example.com/", hint)));
+
+        PageModel page = testSubject.map(log, new ContextPathPageStrategy()).get(0);
+
+        assertTrue(page.getElements().isEmpty());
+        assertEquals(1, page.getStates().size());
+        assertEquals("emptyDialog", page.getStates().get(0).getName());
+        assertTrue(page.getStates().get(0).getElements().isEmpty());
+    }
+
+    @Test
+    void usesTestIdsForFieldAndStateNames() {
+        CaptureElement button = new CaptureElement("button", null, null, "open-dialog", "Open", List.of(),
+                List.of(), List.of(css("[data-testid=\"open-dialog\"]")));
+        CaptureState hint = new CaptureState("div", null, "confirm-dialog", "dialog", null,
+                List.of(css("[data-testid=\"confirm-dialog\"]")));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                inventoryEvent("https://example.com/", button),
+                inventoryEvent("https://example.com/", element("button", null, null, "Confirm",
+                        css("[data-testid=\"confirm\"]")), hint)));
+
+        PageModel page = testSubject.map(log, new ContextPathPageStrategy()).get(0);
+
+        assertEquals("openDialog", page.getElements().get(0).getFieldName());
+        assertEquals("confirmDialog", page.getStates().get(0).getName());
+        assertEquals("confirm", page.getStates().get(0).getElements().get(0).getFieldName());
+        assertEquals("||confirm-dialog|dialog|[data-testid=\"confirm-dialog\"]",
+                page.getStates().get(0).getStateKey());
+    }
+
+    @Test
+    void avoidsStateAnchorCandidatesSharedAcrossStates() {
+        CaptureState first = state("div", null, "dialog", null,
+                css("div[role=\"dialog\"]"), cssPath("#first-dialog"));
+        CaptureState second = state("div", null, "dialog", null,
+                css("div[role=\"dialog\"]"), cssPath("#second-dialog"));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                eventWithHint("click", "https://example.com/", element("button", "first-ok", null, null,
+                        css("#first-ok")), first),
+                eventWithHint("click", "https://example.com/", element("button", "second-ok", null, null,
+                        css("#second-ok")), second)));
+
+        List<StateModel> states = testSubject.map(log, new ContextPathPageStrategy()).get(0).getStates();
+
+        assertEquals(2, states.size());
+        assertEquals(List.of("#first-dialog", "#second-dialog"),
+                states.stream().map(state -> state.getAnchor().getValue()).toList());
+        assertEquals(List.of(LocatorType.CSS_SELECTOR, LocatorType.CSS_SELECTOR),
+                states.stream().map(state -> state.getAnchor().getType()).toList());
+    }
+
+    @Test
+    void keepsStateAnchorSelectionWithinEachPage() {
+        CaptureState first = state("div", null, "dialog", null,
+                css("#dialog-a"), cssPath("div[role=\"dialog\"]"));
+        CaptureState second = state("div", null, "dialog", null,
+                cssPath("div[role=\"dialog\"]"));
+        CaptureLog log = new CaptureLog("chrome", null, List.of(
+                eventWithHint("click", "https://example.com/a", element("button", "a-ok", null, null,
+                        css("#a-ok")), first),
+                eventWithHint("click", "https://example.com/b", element("button", "b-ok", null, null,
+                        css("#b-ok")), second)));
+
+        List<PageModel> pages = testSubject.map(log, new ContextPathPageStrategy());
+
+        assertEquals(2, pages.size());
+        StateModel pageA = pages.stream().filter(page -> "/a".equals(page.getPageKey())).findFirst()
+                .orElseThrow().getStates().get(0);
+        StateModel pageB = pages.stream().filter(page -> "/b".equals(page.getPageKey())).findFirst()
+                .orElseThrow().getStates().get(0);
+        assertEquals("dialog-a", pageA.getAnchor().getValue());
+        assertEquals("div[role=\"dialog\"]", pageB.getAnchor().getValue());
+    }
+
+    @Test
     void skipsEventsWithoutElementLocatorOrCapturableUrl() {
         CaptureLog log = new CaptureLog("chrome", null, List.of(
                 new CaptureEvent("navigate", 1, "https://example.com/", "https://example.com/", null),
                 event("click", "about:blank", element("button", "go", null, null, css("#go"))),
                 event("click", "https://example.com/", element("button", null, null, null,
-                        new CaptureLocator("text", "Search")))));
+                        new CaptureLocator("role", "button")))));
 
         assertTrue(testSubject.map(log, new ContextPathPageStrategy()).isEmpty());
     }
@@ -254,6 +553,18 @@ class CaptureLogPageMapperTest {
         return new CaptureEvent(type, 0, url, url, element, null, hint);
     }
 
+    private static CaptureEvent inventoryEvent(String url, CaptureElement element) {
+        return new CaptureEvent("inventory", 0, url, url, element);
+    }
+
+    private static CaptureEvent inventoryEvent(String url, CaptureElement element, CaptureState hint) {
+        return new CaptureEvent("inventory", 0, url, url, element, null, hint);
+    }
+
+    private static CaptureEvent inventoryStateEvent(String url, CaptureState state) {
+        return new CaptureEvent("inventory", 0, url, url, null, state, null);
+    }
+
     private static CaptureState state(String tag, String id, String role, String ariaLabel,
             CaptureLocator... locators) {
         return new CaptureState(tag, id, role, ariaLabel, List.of(locators));
@@ -261,7 +572,12 @@ class CaptureLogPageMapperTest {
 
     private static CaptureElement element(String tag, String id, String name, String text,
             CaptureLocator... locators) {
-        return new CaptureElement(tag, id, name, text, List.of(locators));
+        return new CaptureElement(tag, id, name, text, List.of(), List.of(), List.of(locators));
+    }
+
+    private static CaptureElement elementWithClasses(String tag, String id, String name, String text,
+            List<String> classes, CaptureLocator... locators) {
+        return new CaptureElement(tag, id, name, text, classes, List.of(), List.of(locators));
     }
 
     private static CaptureLocator css(String selector) {

@@ -113,7 +113,10 @@ public class CaptureElement {
     private final String tag;
     private final String id;
     private final String name;
+    private final String testId;
     private final String text;
+    private final List<String> classes;
+    private final List<CaptureAncestor> ancestors;
     private final List<CaptureLocator> locators;
 
     /**
@@ -123,15 +126,39 @@ public class CaptureElement {
      * @param id the id attribute of the element, may be null
      * @param name the name attribute of the element, may be null
      * @param text the visible text of the element, may be null
+     * @param classes the class attributes of the element and its ancestors, must not be null
+     * @param ancestors the locatable ancestors aligned with the classes after the first entry, must not be null
      * @param locators the locator candidates in priority order, must not be null
      */
     public CaptureElement(@Nullable String tag, @Nullable String id, @Nullable String name, @Nullable String text,
+            List<String> classes, List<CaptureAncestor> ancestors, List<CaptureLocator> locators) {
+        this(tag, id, name, null, text, classes, ancestors, locators);
+    }
+
+    /**
+     * Constructs an instance with the element attributes, test id and locator candidates.
+     *
+     * @param tag the tag name of the element, may be null
+     * @param id the id attribute of the element, may be null
+     * @param name the name attribute of the element, may be null
+     * @param testId the first present test id attribute ({@code data-testid}, {@code data-test} or {@code data-cy}),
+     * may be null
+     * @param text the visible text of the element, may be null
+     * @param classes the class attributes of the element and its ancestors, must not be null
+     * @param ancestors the locatable ancestors aligned with the classes after the first entry, must not be null
+     * @param locators the locator candidates in priority order, must not be null
+     */
+    public CaptureElement(@Nullable String tag, @Nullable String id, @Nullable String name, @Nullable String testId,
+            @Nullable String text, List<String> classes, List<CaptureAncestor> ancestors,
             List<CaptureLocator> locators) {
         this.tag = tag;
         this.id = id;
         this.name = name;
+        this.testId = testId;
         this.text = text;
-        this.locators = requireNonNull(locators);
+        this.classes = List.copyOf(requireNonNull(classes));
+        this.ancestors = List.copyOf(requireNonNull(ancestors));
+        this.locators = List.copyOf(requireNonNull(locators));
     }
 
     /**
@@ -165,6 +192,16 @@ public class CaptureElement {
     }
 
     /**
+     * Gets the first present test id attribute of the element.
+     *
+     * @return the test id, null if absent
+     */
+    @Nullable
+    public String getTestId() {
+        return testId;
+    }
+
+    /**
      * Gets the visible text of the element.
      *
      * @return the visible text, null if absent
@@ -172,6 +209,27 @@ public class CaptureElement {
     @Nullable
     public String getText() {
         return text;
+    }
+
+    /**
+     * Gets the class attributes of the element itself followed by its ancestors. Schema version 3 logs record them so
+     * the mapper can map the element to a component library type offline; older logs have an empty list.
+     *
+     * @return the class attributes, self first
+     */
+    public List<String> getClasses() {
+        return classes;
+    }
+
+    /**
+     * Gets the locatable ancestors of the element. Entry {@code i} belongs to class index {@code i + 1}; both lists
+     * are aligned because the capture agent walks the same ancestor chain. Schema version 4 logs record the
+     * ancestors; older logs have an empty list.
+     *
+     * @return the locatable ancestors, parent first
+     */
+    public List<CaptureAncestor> getAncestors() {
+        return ancestors;
     }
 
     /**

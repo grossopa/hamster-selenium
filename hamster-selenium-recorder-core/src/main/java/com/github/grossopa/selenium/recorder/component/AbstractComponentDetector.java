@@ -98,7 +98,6 @@ import com.github.grossopa.selenium.core.ComponentWebDriver;
 import com.github.grossopa.selenium.recorder.model.DetectedComponent;
 import org.openqa.selenium.WebElement;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -168,16 +167,6 @@ public abstract class AbstractComponentDetector implements ComponentDetector {
     protected abstract Function<AbstractComponentDefinition, String> rootCssResolver();
 
     private Optional<DetectedComponent> matchClass(String classAttributeValue) {
-        if (classAttributeValue == null || classAttributeValue.isBlank()) {
-            return Optional.empty();
-        }
-        List<String> classTokens = Arrays.asList(classAttributeValue.split("\\s+"));
-        Function<AbstractComponentDefinition, String> resolver = rootCssResolver();
-        for (AbstractComponentDefinition definition : definitions()) {
-            if (classTokens.contains(resolver.apply(definition))) {
-                return Optional.of(definition.toDetectedComponent());
-            }
-        }
-        return Optional.empty();
+        return ComponentClassMatcher.match(classAttributeValue, definitions(), rootCssResolver());
     }
 }

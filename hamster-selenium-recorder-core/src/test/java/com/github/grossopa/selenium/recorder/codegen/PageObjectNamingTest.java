@@ -137,6 +137,19 @@ class PageObjectNamingTest {
         assertEquals("submitButton", PageObjectNaming.toMethodName("Submit Button"));
         assertEquals("login", PageObjectNaming.toMethodName("Login"));
         assertEquals("username", PageObjectNaming.toMethodName("username"));
+        assertEquals("dialogNote", PageObjectNaming.toMethodName("dialogNote"));
+        assertEquals("saveChanges", PageObjectNaming.toMethodName("SAVE CHANGES"));
+        assertEquals("openDialog", PageObjectNaming.toMethodName("OPEN DIALOG"));
+        assertEquals("editPage", PageObjectNaming.toMethodName("Edit page"));
+        assertEquals("usernamePage", PageObjectNaming.toMethodName("Username Page"));
+        assertEquals("page", PageObjectNaming.toMethodName("///"));
+        assertEquals("page123", PageObjectNaming.toMethodName("123"));
+    }
+
+    @Test
+    void testToClassNameNormalizesUpperCaseSegments() {
+        assertEquals("SaveChangesPage", PageObjectNaming.toClassName("SAVE CHANGES"));
+        assertEquals("UserLoginPage", PageObjectNaming.toClassName("USER LOGIN"));
     }
 
     @Test

@@ -114,7 +114,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * A loopback-only HTTP endpoint that accepts event batches from the injected agent and appends
@@ -140,7 +145,9 @@ public final class EventCollector implements AutoCloseable {
     private final Gson gson = new GsonBuilder().serializeNulls().create();
     private final AtomicLong sequence = new AtomicLong();
     private final Object writeLock = new Object();
+    private final List<CaptureEventListener> listeners = new CopyOnWriteArrayList<>();
 
+    private volatile boolean paused;
     private volatile boolean closed;
 
     private EventCollector(HttpServer server, Path outputFile, String token, BufferedWriter writer) {
@@ -198,6 +205,61 @@ public final class EventCollector implements AutoCloseable {
      */
     public Path getOutputFile() {
         return outputFile;
+    }
+
+    /**
+     * Registers a listener that receives accepted event batches after they are written.
+     *
+     * @param listener the listener
+     */
+    public void addListener(CaptureEventListener listener) {
+        listeners.add(requireNonNull(listener, "listener is required"));
+    }
+
+    /**
+     * Removes a previously registered listener.
+     *
+     * @param listener the listener
+     */
+    public void removeListener(CaptureEventListener listener) {
+        listeners.remove(listener);
+    }
+
+    /**
+     * Returns whether automatic event capture is currently paused. Manual events appended through
+     * {@link #appendManualEvent(JsonObject)} are still written while paused.
+     *
+     * @return {@code true} when automatic events are dropped
+     */
+    public boolean isPaused() {
+        return paused;
+    }
+
+    /**
+     * Pauses or resumes automatic event capture. Events already buffered by the page agent are
+     * dropped when they arrive during a pause; pausing does not clear the page buffer.
+     *
+     * @param paused {@code true} to drop automatic events
+     */
+    public void setPaused(boolean paused) {
+        this.paused = paused;
+    }
+
+    /**
+     * Appends an event created by the recorder itself, for example a manual snapshot. Manual events
+     * bypass the pause flag and are always written and forwarded to listeners.
+     *
+     * @param event the event to append
+     * @throws IOException when the file cannot be written
+     */
+    public void appendManualEvent(JsonObject event) throws IOException {
+        requireNonNull(event, "event is required");
+        List<JsonObject> accepted = new ArrayList<>(1);
+        synchronized (writeLock) {
+            accepted.add(write(event, null, System.currentTimeMillis()));
+            writer.flush();
+        }
+        notifyListeners(accepted);
     }
 
     /**
@@ -276,19 +338,42 @@ public final class EventCollector implements AutoCloseable {
     }
 
     private void append(JsonArray events, String frameUrl) throws IOException {
+        List<JsonObject> accepted = new ArrayList<>(events.size());
+        if (paused) {
+            return;
+        }
         long receivedAt = System.currentTimeMillis();
         synchronized (writeLock) {
             for (JsonElement element : events) {
-                JsonObject event = element.getAsJsonObject();
-                event.addProperty("seq", sequence.incrementAndGet());
-                event.addProperty("receivedAt", receivedAt);
-                if (frameUrl != null && !event.has("frameUrl")) {
-                    event.addProperty("frameUrl", frameUrl);
-                }
-                writer.write(gson.toJson(event));
-                writer.newLine();
+                accepted.add(write(element.getAsJsonObject(), frameUrl, receivedAt));
             }
             writer.flush();
+        }
+        notifyListeners(accepted);
+    }
+
+    private JsonObject write(JsonObject event, String frameUrl, long receivedAt) throws IOException {
+        event.addProperty("seq", sequence.incrementAndGet());
+        event.addProperty("receivedAt", receivedAt);
+        if (frameUrl != null && !event.has("frameUrl")) {
+            event.addProperty("frameUrl", frameUrl);
+        }
+        writer.write(gson.toJson(event));
+        writer.newLine();
+        return event;
+    }
+
+    private void notifyListeners(List<JsonObject> events) {
+        if (events.isEmpty()) {
+            return;
+        }
+        List<JsonObject> batch = List.copyOf(events);
+        for (CaptureEventListener listener : listeners) {
+            try {
+                listener.onEvents(batch);
+            } catch (RuntimeException ignored) {
+                // a broken listener must not fail the capture or the other listeners
+            }
         }
     }
 

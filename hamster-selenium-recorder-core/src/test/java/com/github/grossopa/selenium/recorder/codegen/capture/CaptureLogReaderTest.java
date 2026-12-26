@@ -157,6 +157,78 @@ class CaptureLogReaderTest {
         assertEquals("css", element.getLocators().get(0).getType());
         assertEquals("#q", element.getLocators().get(0).getValue());
         assertEquals("cssPath", element.getLocators().get(1).getType());
+
+        CaptureEvent input = events.get(2);
+        assertEquals("input", input.getType());
+        assertEquals("Jack", input.getValue());
+        assertNull(input.getChecked());
+    }
+
+    @Test
+    void readsRecordedValuesAndCheckedState() throws Exception {
+        String log = """
+                {"type":"session","schemaVersion":2}
+                {"type":"change","timestamp":1,"url":"https://example.com/","element":{"tag":"input","type":"checkbox","id":"agree","locators":[{"type":"css","value":"#agree"}]},"value":"true","checked":true,"seq":1}
+                {"type":"input","timestamp":2,"url":"https://example.com/","element":{"tag":"input","id":"q","locators":[{"type":"css","value":"#q"}]},"value":"Jack","seq":2}
+                {"type":"change","timestamp":3,"url":"https://example.com/","element":{"tag":"input","type":"text","id":"name","locators":[{"type":"css","value":"#name"}]},"value":"Jack","checked":false,"seq":3}
+                """;
+        CaptureLog captureLog = CaptureLogReader.read(write("values.jsonl", log));
+
+        CaptureEvent checkbox = captureLog.getEvents().get(0);
+        assertEquals("true", checkbox.getValue());
+        assertEquals(Boolean.TRUE, checkbox.getChecked());
+
+        CaptureEvent input = captureLog.getEvents().get(1);
+        assertEquals("Jack", input.getValue());
+        assertNull(input.getChecked());
+
+        CaptureEvent textChange = captureLog.getEvents().get(2);
+        assertEquals("Jack", textChange.getValue());
+        assertNull(textChange.getChecked(), "checked must be ignored for non-checkable inputs");
+    }
+
+    @Test
+    void readsClickButton() throws Exception {
+        String log = """
+                {"type":"session","schemaVersion":3}
+                {"type":"click","timestamp":1,"url":"https://example.com/","element":{"tag":"button","id":"go","locators":[{"type":"css","value":"#go"}]},"value":null,"button":2,"seq":1}
+                """;
+        CaptureLog captureLog = CaptureLogReader.read(write("button.jsonl", log));
+
+        assertEquals(2, captureLog.getEvents().get(0).getButton());
+    }
+
+    @Test
+    void readsCapturedClassAttributes() throws Exception {
+        String log = """
+                {"type":"session","schemaVersion":3}
+                {"type":"click","timestamp":1,"url":"https://example.com/","element":{"tag":"button","id":"save","classes":["MuiButtonBase-root MuiButton-root MuiButton-text","MuiDialogActions-root"],"locators":[{"type":"css","value":"#save"}]},"seq":1}
+                {"type":"click","timestamp":2,"url":"https://example.com/","element":{"tag":"button","id":"plain","locators":[{"type":"css","value":"#plain"}]},"seq":2}
+                """;
+        CaptureLog captureLog = CaptureLogReader.read(write("classes.jsonl", log));
+
+        CaptureElement muiButton = captureLog.getEvents().get(0).getElement();
+        assertEquals(List.of("MuiButtonBase-root MuiButton-root MuiButton-text", "MuiDialogActions-root"),
+                muiButton.getClasses());
+
+        CaptureElement plainButton = captureLog.getEvents().get(1).getElement();
+        assertTrue(plainButton.getClasses().isEmpty());
+    }
+
+    @Test
+    void readsCapturedAncestorLocators() throws Exception {
+        String log = """
+                {"type":"session","schemaVersion":4}
+                {"type":"click","timestamp":1,"url":"https://example.com/","element":{"tag":"span","text":"username@gmail.com","classes":["MuiTypography-root","MuiListItem-root"],"ancestors":[{"tag":"li","locators":[{"type":"text","value":"username@gmail.com"},{"type":"cssPath","value":"div > ul > li:nth-of-type(1)"}]}],"locators":[{"type":"cssPath","value":"div > ul > li:nth-of-type(1) > span"}]},"seq":1}
+                """;
+        CaptureLog captureLog = CaptureLogReader.read(write("ancestors.jsonl", log));
+
+        CaptureElement span = captureLog.getEvents().get(0).getElement();
+        assertEquals(List.of("MuiTypography-root", "MuiListItem-root"), span.getClasses());
+        assertEquals(1, span.getAncestors().size());
+        assertEquals("li", span.getAncestors().get(0).getTag());
+        assertEquals("text", span.getAncestors().get(0).getLocators().get(0).getType());
+        assertEquals("username@gmail.com", span.getAncestors().get(0).getLocators().get(0).getValue());
     }
 
     @Test
@@ -192,6 +264,7 @@ class CaptureLogReaderTest {
 
         CaptureEvent input = events.get(2);
         assertNull(input.getState());
+        assertEquals("hello", input.getValue());
         assertEquals("smoke-dialog", input.getStateHint().getId());
 
         CaptureEvent stateClosed = events.get(3);
@@ -200,8 +273,36 @@ class CaptureLogReaderTest {
     }
 
     @Test
+    void readsInventoryEventsAndTestIds() throws Exception {
+        String log = """
+                {"type":"session","schemaVersion":5}
+                {"type":"inventory","timestamp":1,"url":"https://example.com/","element":{"tag":"button","testId":"open-dialog","text":"Open","locators":[{"type":"css","value":"[data-testid=\\"open-dialog\\"]"}]},"seq":1}
+                {"type":"inventory","timestamp":2,"url":"https://example.com/","element":null,"state":{"tag":"div","testId":"confirm-dialog","role":"dialog","locators":[{"type":"css","value":"[data-testid=\\"confirm-dialog\\"]"}]},"seq":2}
+                {"type":"inventory","timestamp":3,"url":"https://example.com/","element":{"tag":"button","testId":"confirm","text":"Confirm","locators":[{"type":"css","value":"[data-testid=\\"confirm\\"]"}]},"stateHint":{"tag":"div","testId":"confirm-dialog","role":"dialog","locators":[{"type":"css","value":"[data-testid=\\"confirm-dialog\\"]"}]},"seq":3}
+                """;
+        CaptureLog captureLog = CaptureLogReader.read(write("inventory.jsonl", log));
+
+        List<CaptureEvent> events = captureLog.getEvents();
+        assertEquals(3, events.size());
+        assertEquals("inventory", events.get(0).getType());
+        assertEquals("open-dialog", events.get(0).getElement().getTestId());
+        assertEquals("confirm-dialog", events.get(1).getState().getTestId());
+        assertNull(events.get(1).getElement());
+        assertEquals("confirm", events.get(2).getElement().getTestId());
+        assertEquals("confirm-dialog", events.get(2).getStateHint().getTestId());
+    }
+
+    @Test
     void rejectsUnsupportedSchemaVersion() throws Exception {
-        Path file = write("v3.jsonl", "{\"type\":\"session\",\"schemaVersion\":3}\n");
+        Path file = write("v6.jsonl", "{\"type\":\"session\",\"schemaVersion\":6}\n");
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> CaptureLogReader.read(file));
+        assertTrue(exception.getMessage().contains("schema version"));
+    }
+
+    @Test
+    void rejectsMalformedSchemaVersion() throws Exception {
+        Path file = write("v-broken.jsonl", "{\"type\":\"session\",\"schemaVersion\":\"three\"}\n");
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
                 () -> CaptureLogReader.read(file));
         assertTrue(exception.getMessage().contains("schema version"));

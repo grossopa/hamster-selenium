@@ -94,11 +94,20 @@
  */
 package com.github.grossopa.selenium.recorder.capture;
 
+import com.github.grossopa.selenium.recorder.capture.collector.CaptureEventListener;
 import com.github.grossopa.selenium.recorder.capture.collector.EventCollector;
 import com.github.grossopa.selenium.recorder.capture.event.SessionHeader;
 import com.github.grossopa.selenium.recorder.capture.inject.AgentInjector;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import jakarta.annotation.Nullable;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.chromium.ChromiumOptions;
@@ -106,11 +115,14 @@ import org.openqa.selenium.edge.EdgeDriver;
 import org.openqa.selenium.edge.EdgeOptions;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
 
@@ -139,6 +151,36 @@ public final class CaptureSession implements AutoCloseable {
 
     private static final int FLUSH_GRACE_MILLIS = 700;
     private static final int TOKEN_BYTES = 16;
+    private static final Gson SNAPSHOT_GSON = new GsonBuilder().serializeNulls().create();
+    // The agent is injected into an isolated CDP world; this main-world script talks to it through
+    // a shared DOM event and reads the payload back from a temporary shared DOM attribute.
+    private static final String SNAPSHOT_ATTRIBUTE = "data-hamster-recorder-snapshot";
+    private static final String SNAPSHOT_SCRIPT = "var root = document.documentElement;"
+            + "root.removeAttribute('" + SNAPSHOT_ATTRIBUTE + "');"
+            + "document.dispatchEvent(new Event('hamster-recorder-snapshot'));"
+            + "var value = root.getAttribute('" + SNAPSHOT_ATTRIBUTE + "');"
+            + "root.removeAttribute('" + SNAPSHOT_ATTRIBUTE + "');"
+            + "return value ? JSON.parse(value) : null;";
+    private static final String INVENTORY_ATTRIBUTE = "data-hamster-recorder-inventory";
+    private static final String INVENTORY_SCOPE_ATTRIBUTE = "data-hamster-recorder-inventory-scope";
+    private static final String INVENTORY_SCRIPT = "var root = document.documentElement;"
+            + "root.removeAttribute('" + INVENTORY_ATTRIBUTE + "');"
+            + "document.dispatchEvent(new Event('hamster-recorder-inventory'));"
+            + "var value = root.getAttribute('" + INVENTORY_ATTRIBUTE + "');"
+            + "root.removeAttribute('" + INVENTORY_ATTRIBUTE + "');"
+            + "return value ? JSON.parse(value) : null;";
+    private static final String INVENTORY_SCOPE_SCRIPT = "var scope = arguments[0];"
+            + "var root = document.documentElement;"
+            + "try {"
+            + "scope.setAttribute('" + INVENTORY_SCOPE_ATTRIBUTE + "', 'true');"
+            + "root.removeAttribute('" + INVENTORY_ATTRIBUTE + "');"
+            + "document.dispatchEvent(new Event('hamster-recorder-inventory'));"
+            + "var value = root.getAttribute('" + INVENTORY_ATTRIBUTE + "');"
+            + "return value ? JSON.parse(value) : null;"
+            + "} finally {"
+            + "scope.removeAttribute('" + INVENTORY_SCOPE_ATTRIBUTE + "');"
+            + "root.removeAttribute('" + INVENTORY_ATTRIBUTE + "');"
+            + "}";
 
     private final WebDriver driver;
     private final EventCollector collector;
@@ -217,6 +259,231 @@ public final class CaptureSession implements AutoCloseable {
         driver.get(requireNonNull(url, "url is required"));
     }
 
+    /**
+     * Registers a listener for accepted capture events. The listener is called on the collector
+     * worker thread after an event batch has been written to the JSONL file.
+     *
+     * @param listener the listener
+     */
+    public void addEventListener(CaptureEventListener listener) {
+        collector.addListener(listener);
+    }
+
+    /**
+     * Returns whether automatic event capture is paused.
+     *
+     * @return {@code true} when automatic events are dropped
+     */
+    public boolean isPaused() {
+        return collector.isPaused();
+    }
+
+    /**
+     * Pauses or resumes automatic event capture. Manual snapshots created by
+     * {@link #captureSnapshot()} are still recorded while paused.
+     *
+     * @param paused {@code true} to pause automatic capture
+     */
+    public void setPaused(boolean paused) {
+        collector.setPaused(paused);
+    }
+
+    /**
+     * Captures the current page title, URL and semantic overlay state as a {@code snapshot} event.
+     * The event bypasses the pause flag and is written to the JSONL log immediately, making it the
+     * manual capture action of the observer mode.
+     *
+     * @return the recorded snapshot event
+     * @throws IOException when the event cannot be written
+     */
+    public JsonObject captureSnapshot() throws IOException {
+        JsonObject page = evaluateSnapshot();
+        JsonObject event = new JsonObject();
+        event.addProperty("type", "snapshot");
+        event.addProperty("timestamp", System.currentTimeMillis());
+        String url = page != null && page.has("url") && !page.get("url").isJsonNull()
+                ? page.get("url").getAsString() : safeCurrentUrl();
+        event.addProperty("url", url);
+        // The snapshot is taken from the top frame, so its URL is also the frame URL.
+        event.addProperty("frameUrl", url);
+        if (page != null && page.has("title")) {
+            event.add("title", page.get("title"));
+        } else {
+            event.addProperty("title", safeTitle());
+        }
+        event.add("state", page != null && page.has("state") ? page.get("state") : JsonNull.INSTANCE);
+        collector.appendManualEvent(event);
+        return event;
+    }
+
+    /**
+     * Captures the current page inventory as one {@code inventory} event per key interactive control. Visible
+     * overlays such as open dialogs produce a state shell event even when no control inside them was used, followed
+     * by the inventory events of their controls carrying the state hint. The events bypass the pause flag and are
+     * written to the JSONL log immediately, so the generated page object covers controls that were never clicked.
+     *
+     * <p>This method always scans the whole page. No page-wide baseline is captured implicitly by any other method;
+     * callers may choose this page inventory or the scoped {@link #captureInventory(CaptureLocator)} explicitly.
+     *
+     * @return the recorded inventory events, empty when the page is navigating or has no visible controls
+     * @throws IOException when the events cannot be written
+     */
+    public List<JsonObject> captureInventory() throws IOException {
+        return recordInventory(evaluateInventory());
+    }
+
+    /**
+     * Captures the inventory inside the element matched by the given locator. The locator must match exactly one
+     * element in the top frame. Only visible controls in that element's subtree are recorded, plus visible overlays
+     * inside the subtree. A visible overlay containing the scope element is emitted as a state shell so controls
+     * inside a dialog still carry their state hint.
+     *
+     * <p>The events bypass the pause flag and are written to the JSONL log immediately, like the whole-page
+     * inventory. This method does not capture a page-wide baseline first.
+     *
+     * @param scope the element locator, must match exactly one element
+     * @return the recorded inventory events, empty when the scope matches zero or multiple elements or when the
+     * element is no longer available
+     * @throws IOException when the events cannot be written
+     */
+    public List<JsonObject> captureInventory(CaptureLocator scope) throws IOException {
+        requireNonNull(scope, "scope is required");
+        return recordInventory(evaluateScopedInventory(scope));
+    }
+
+    private List<JsonObject> recordInventory(@Nullable JsonObject page) throws IOException {
+        if (page == null) {
+            return List.of();
+        }
+        String url = page.has("url") && !page.get("url").isJsonNull()
+                ? page.get("url").getAsString() : safeCurrentUrl();
+        if (url == null) {
+            return List.of();
+        }
+        long timestamp = System.currentTimeMillis();
+        List<JsonObject> events = new ArrayList<>();
+        addInventoryElements(events, arrayOf(page, "elements"), null, url, timestamp);
+        for (JsonElement entry : arrayOf(page, "states")) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject stateEntry = entry.getAsJsonObject();
+            if (!stateEntry.has("state") || !stateEntry.get("state").isJsonObject()) {
+                continue;
+            }
+            JsonObject state = stateEntry.getAsJsonObject("state");
+            events.add(inventoryStateEvent(url, timestamp, state));
+            addInventoryElements(events, arrayOf(stateEntry, "elements"), state, url, timestamp);
+        }
+        if (page.has("truncated") && page.get("truncated").isJsonPrimitive()
+                && page.get("truncated").getAsBoolean() && !events.isEmpty()) {
+            events.get(0).addProperty("truncated", true);
+        }
+        for (JsonObject event : events) {
+            collector.appendManualEvent(event);
+        }
+        return events;
+    }
+
+    private static void addInventoryElements(List<JsonObject> events, JsonArray elements, @Nullable JsonObject state,
+            String url, long timestamp) {
+        for (JsonElement element : elements) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject event = inventoryEvent(url, timestamp);
+            event.add("element", element);
+            if (state != null) {
+                event.add("stateHint", state);
+            }
+            events.add(event);
+        }
+    }
+
+    private static JsonObject inventoryStateEvent(String url, long timestamp, JsonObject state) {
+        JsonObject event = inventoryEvent(url, timestamp);
+        event.add("element", JsonNull.INSTANCE);
+        event.add("state", state);
+        return event;
+    }
+
+    private static JsonObject inventoryEvent(String url, long timestamp) {
+        JsonObject event = new JsonObject();
+        event.addProperty("type", "inventory");
+        event.addProperty("timestamp", timestamp);
+        event.addProperty("url", url);
+        // The inventory is taken from the top frame, so its URL is also the frame URL.
+        event.addProperty("frameUrl", url);
+        return event;
+    }
+
+    private static JsonArray arrayOf(JsonObject object, String member) {
+        JsonElement value = object.get(member);
+        return value != null && value.isJsonArray() ? value.getAsJsonArray() : new JsonArray();
+    }
+
+    private JsonObject evaluateInventory() {
+        try {
+            Object result = ((JavascriptExecutor) driver).executeScript(INVENTORY_SCRIPT);
+            return toJsonObject(result);
+        } catch (RuntimeException ignored) {
+            // the page may be navigating; there is no inventory to capture then
+            return null;
+        }
+    }
+
+    private JsonObject evaluateScopedInventory(CaptureLocator scope) {
+        try {
+            List<WebElement> matches = driver.findElements(scope.toBy());
+            if (matches.size() != 1) {
+                return null;
+            }
+            Object result = ((JavascriptExecutor) driver).executeScript(INVENTORY_SCOPE_SCRIPT, matches.get(0));
+            return toJsonObject(result);
+        } catch (RuntimeException ignored) {
+            // the scope may be stale or the page may be navigating; there is no inventory to capture then
+            return null;
+        }
+    }
+
+    private static JsonObject toJsonObject(Object result) {
+        if (result == null) {
+            return null;
+        }
+        JsonElement tree = SNAPSHOT_GSON.toJsonTree(result);
+        return tree.isJsonObject() ? tree.getAsJsonObject() : null;
+    }
+
+    private JsonObject evaluateSnapshot() {
+        try {
+            Object result = ((JavascriptExecutor) driver).executeScript(SNAPSHOT_SCRIPT);
+            if (result == null) {
+                return null;
+            }
+            JsonElement tree = SNAPSHOT_GSON.toJsonTree(result);
+            return tree.isJsonObject() ? tree.getAsJsonObject() : null;
+        } catch (RuntimeException ignored) {
+            // the page may be navigating; the driver URL is still worth capturing
+            return null;
+        }
+    }
+
+    private String safeCurrentUrl() {
+        try {
+            return driver.getCurrentUrl();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private String safeTitle() {
+        try {
+            return driver.getTitle();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     @Override
     public void close() {
         try {
@@ -274,8 +541,8 @@ public final class CaptureSession implements AutoCloseable {
                     // leftover temp files are harmless
                 }
             });
-        } catch (IOException ignored) {
-            // leftover temp files are harmless
+        } catch (IOException | UncheckedIOException ignored) {
+            // leftover temp files are harmless; the browser may delete the profile concurrently
         }
     }
 }

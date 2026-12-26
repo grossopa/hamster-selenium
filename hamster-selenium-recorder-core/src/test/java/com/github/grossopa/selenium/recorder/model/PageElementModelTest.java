@@ -147,5 +147,13 @@ class PageElementModelTest {
     void testListConstructorFalse() {
         PageElementModel testSubject = new PageElementModel("button", locator, detected, false);
         assertFalse(testSubject.isList());
+        assertNull(testSubject.getText());
+    }
+
+    @Test
+    void testTextConstructor() {
+        PageElementModel testSubject = new PageElementModel("saveChanges", locator, detected, false, "Save changes");
+        assertEquals("Save changes", testSubject.getText());
+        assertTrue(testSubject.toString().contains("Save changes"));
     }
 }

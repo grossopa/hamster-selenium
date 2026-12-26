@@ -126,7 +126,7 @@ public class CaptureLog {
     public CaptureLog(@Nullable String browser, @Nullable String startUrl, List<CaptureEvent> events) {
         this.browser = browser;
         this.startUrl = startUrl;
-        this.events = requireNonNull(events);
+        this.events = List.copyOf(requireNonNull(events));
     }
 
     /**

@@ -120,20 +120,27 @@ public class PageObjectNaming {
 
     /**
      * Derives a valid Java class name from the given page name by capitalizing each alphanumeric segment and appending
-     * {@value #PAGE_SUFFIX} if not present, e.g. "user login" to "UserLoginPage".
+     * {@value #PAGE_SUFFIX} if not present, e.g. "user login" to "UserLoginPage". All upper case segments are
+     * normalized to lower case first so names captured from CSS text-transform (e.g. "SAVE CHANGES") still produce
+     * camel case names.
      *
      * @param pageName the page name to derive the class name from
      * @return the derived class name
      */
     public static String toClassName(String pageName) {
         StringBuilder builder = new StringBuilder();
-        boolean capitalizeNext = true;
-        for (char c : pageName.toCharArray()) {
-            if (Character.isLetterOrDigit(c)) {
-                builder.append(capitalizeNext ? Character.toUpperCase(c) : c);
-                capitalizeNext = false;
+        int index = 0;
+        while (index < pageName.length()) {
+            char current = pageName.charAt(index);
+            if (Character.isLetterOrDigit(current)) {
+                int end = index;
+                while (end < pageName.length() && Character.isLetterOrDigit(pageName.charAt(end))) {
+                    end++;
+                }
+                appendSegment(builder, pageName.substring(index, end));
+                index = end;
             } else {
-                capitalizeNext = true;
+                index++;
             }
         }
         String className = builder.isEmpty() ? PAGE_SUFFIX : builder.toString();
@@ -146,19 +153,43 @@ public class PageObjectNaming {
         return className;
     }
 
+    private static void appendSegment(StringBuilder builder, String segment) {
+        String normalized = segment.equals(segment.toUpperCase(Locale.ROOT))
+                ? segment.toLowerCase(Locale.ROOT) : segment;
+        builder.append(Character.toUpperCase(normalized.charAt(0))).append(normalized.substring(1));
+    }
+
     /**
-     * Derives a valid Java method/field name from the given name by keeping the first segment lower case, e.g. "Submit
-     * Button" to "submitButton".
+     * Derives a valid Java method/field name from the given name by lower-casing the first character of the camel
+     * case form, e.g. "Submit Button" to "submitButton", "Edit page" to "editPage" and "SAVE CHANGES" to
+     * "saveChanges". Unlike {@link #toClassName(String)} no page suffix is added or removed.
      *
      * @param name the name to derive the method name from
-     * @return the derived method name
+     * @return the derived method name, {@code page} if the name has no alphanumeric characters
      */
     public static String toMethodName(String name) {
-        String className = toClassName(name);
-        if (className.endsWith(PAGE_SUFFIX) && className.length() > PAGE_SUFFIX.length()) {
-            className = className.substring(0, className.length() - PAGE_SUFFIX.length());
+        StringBuilder builder = new StringBuilder();
+        int index = 0;
+        while (index < name.length()) {
+            char current = name.charAt(index);
+            if (Character.isLetterOrDigit(current)) {
+                int end = index;
+                while (end < name.length() && Character.isLetterOrDigit(name.charAt(end))) {
+                    end++;
+                }
+                appendSegment(builder, name.substring(index, end));
+                index = end;
+            } else {
+                index++;
+            }
         }
-        return StringUtils.uncapitalize(className);
+        if (builder.isEmpty()) {
+            return PAGE_SUFFIX.toLowerCase(Locale.ROOT);
+        }
+        if (Character.isDigit(builder.charAt(0))) {
+            builder.insert(0, PAGE_SUFFIX);
+        }
+        return StringUtils.uncapitalize(builder.toString());
     }
 
     /**

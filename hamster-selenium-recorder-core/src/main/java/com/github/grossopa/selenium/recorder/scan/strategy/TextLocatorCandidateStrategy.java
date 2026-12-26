@@ -108,8 +108,9 @@ import static com.github.grossopa.selenium.core.locator.By2.xpathBuilder;
  * {@code normalize-space()}.
  *
  * <p>The text must be non-blank, must not contain both single and double quotes simultaneously, must not contain
- * newline or carriage return characters, and must not exceed the configured maximum length
- * {@link DefaultElementScanner#MAX_TEXT_LENGTH}.</p>
+ * newline or carriage return characters, and must be shorter than the configured maximum length
+ * {@link DefaultElementScanner#MAX_TEXT_LENGTH}; text at the maximum length may have been truncated by the scanner,
+ * so an exact xpath cannot be derived from it.</p>
  *
  * <p>The xpath is built via {@link com.github.grossopa.selenium.core.locator.By2#xpathBuilder()} which handles quote
  * escaping automatically through
@@ -124,7 +125,7 @@ public class TextLocatorCandidateStrategy implements LocatorCandidateStrategy {
     @Override
     public List<LocatorCandidate> toCandidates(int index, String tagName, Map<String, String> attributes, String text) {
         if (!text.isBlank() && !(text.contains("'") && text.contains("\"")) && !text.contains("\n")
-                && !text.contains("\r") && text.length() <= DefaultElementScanner.MAX_TEXT_LENGTH) {
+                && !text.contains("\r") && text.length() < DefaultElementScanner.MAX_TEXT_LENGTH) {
             String xpathValue = xpathBuilder().anywhere(tagName).normalizeSpace().exact(text).xpathString();
             return List.of(new LocatorCandidate(LocatorType.XPATH, xpathValue, LocatorCandidate.PRIORITY_TEXT,
                     "by text \"" + text + "\""));

@@ -96,6 +96,7 @@ package com.github.grossopa.selenium.recorder.codegen.capture;
 
 import com.github.grossopa.selenium.recorder.capture.BrowserType;
 import com.github.grossopa.selenium.recorder.capture.CaptureConfig;
+import com.github.grossopa.selenium.recorder.capture.CaptureLocator;
 import com.github.grossopa.selenium.recorder.capture.CaptureSession;
 import com.github.grossopa.selenium.recorder.config.ComponentFramework;
 import com.github.grossopa.selenium.recorder.config.RecorderConfig;
@@ -104,6 +105,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebDriver;
 
 import javax.tools.JavaCompiler;
@@ -117,6 +119,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -158,17 +161,10 @@ class CaptureToPageObjectE2ETest {
 
     @Test
     void generatesStatePageObjectFromBrowserCapture() throws Exception {
-        HttpServer pageServer = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
-        pageServer.createContext("/", exchange -> {
-            byte[] body = PAGE.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-            exchange.sendResponseHeaders(200, body.length);
-            exchange.getResponseBody().write(body);
-            exchange.close();
-        });
+        HttpServer pageServer = startPageServer();
         pageServer.start();
         try {
-            String pageUrl = "http://127.0.0.1:" + pageServer.getAddress().getPort() + "/";
+            String pageUrl = pageUrl(pageServer);
             Path captureLog = tempDir.resolve("capture.jsonl");
             CaptureConfig captureConfig = CaptureConfig.builder().browser(BrowserType.CHROME).headless(true)
                     .startUrl(pageUrl).outputFile(captureLog).build();
@@ -201,6 +197,100 @@ class CaptureToPageObjectE2ETest {
         } finally {
             pageServer.stop(0);
         }
+    }
+
+    @Test
+    void generatesPageObjectFromInventoryWithoutInteractions() throws Exception {
+        HttpServer pageServer = startPageServer();
+        pageServer.start();
+        try {
+            String pageUrl = pageUrl(pageServer);
+            Path captureLog = tempDir.resolve("inventory.jsonl");
+            CaptureConfig captureConfig = CaptureConfig.builder().browser(BrowserType.CHROME).headless(true)
+                    .startUrl(pageUrl).outputFile(captureLog).build();
+            try (CaptureSession session = CaptureSession.start(captureConfig)) {
+                ((JavascriptExecutor) session.getDriver()).executeScript(
+                        "document.getElementById('smoke-dialog').style.display = 'block'");
+                Thread.sleep(300);
+                assertTrue(session.captureInventory().size() >= 4,
+                        "the page and the open dialog must contribute inventory events");
+                Thread.sleep(300);
+            }
+
+            CaptureLog log = CaptureLogReader.read(captureLog);
+            assertTrue(log.getEvents().stream().noneMatch(event -> "click".equals(event.getType())),
+                    "the inventory test must not record a click");
+            assertTrue(log.getEvents().stream().anyMatch(event -> "inventory".equals(event.getType())),
+                    "inventory events expected");
+
+            Path outputDir = tempDir.resolve("inventory-po");
+            List<Path> files = new CaptureLogCodeGenerator().generate(captureLog,
+                    RecorderConfig.builder().framework(ComponentFramework.HTML).outputDir(outputDir)
+                            .basePackage("com.example.inventory").build());
+
+            assertEquals(1, files.size());
+            Path pageObject = files.get(0);
+            String code = Files.readString(pageObject);
+            assertTrue(code.contains("public WebComponent openDialog()"), code);
+            assertTrue(code.contains("public SmokeDialog smokeDialog()"), code);
+            assertTrue(code.contains("public WebComponent dialogNote()"), code);
+            assertTrue(code.contains("public WebComponent dialogOk()"), code);
+            assertCompiles(pageObject);
+        } finally {
+            pageServer.stop(0);
+        }
+    }
+
+    @Test
+    void generatesPageObjectFromScopedInventoryOnly() throws Exception {
+        HttpServer pageServer = startPageServer();
+        pageServer.start();
+        try {
+            String pageUrl = pageUrl(pageServer);
+            Path captureLog = tempDir.resolve("scoped-inventory.jsonl");
+            CaptureConfig captureConfig = CaptureConfig.builder().browser(BrowserType.CHROME).headless(true)
+                    .startUrl(pageUrl).outputFile(captureLog).build();
+            try (CaptureSession session = CaptureSession.start(captureConfig)) {
+                ((JavascriptExecutor) session.getDriver()).executeScript(
+                        "document.getElementById('smoke-dialog').style.display = 'block'");
+                Thread.sleep(300);
+                assertTrue(session.captureInventory(CaptureLocator.css("#smoke-dialog")).size() >= 3,
+                        "the scoped inventory must contain the dialog shell and its controls");
+                Thread.sleep(300);
+            }
+
+            Path outputDir = tempDir.resolve("scoped-inventory-po");
+            List<Path> files = new CaptureLogCodeGenerator().generate(captureLog,
+                    RecorderConfig.builder().framework(ComponentFramework.HTML).outputDir(outputDir)
+                            .basePackage("com.example.scoped").build());
+
+            assertEquals(1, files.size());
+            Path pageObject = files.get(0);
+            String code = Files.readString(pageObject);
+            assertTrue(code.contains("public SmokeDialog smokeDialog()"), code);
+            assertTrue(code.contains("public WebComponent dialogNote()"), code);
+            assertTrue(code.contains("public WebComponent dialogOk()"), code);
+            assertFalse(code.contains("openDialog"), "controls outside the scope must not be generated: " + code);
+            assertCompiles(pageObject);
+        } finally {
+            pageServer.stop(0);
+        }
+    }
+
+    private static HttpServer startPageServer() throws IOException {
+        HttpServer pageServer = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        pageServer.createContext("/", exchange -> {
+            byte[] body = PAGE.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        return pageServer;
+    }
+
+    private static String pageUrl(HttpServer pageServer) {
+        return "http://127.0.0.1:" + pageServer.getAddress().getPort() + "/";
     }
 
     private static void assertCompiles(Path sourceFile) throws IOException {

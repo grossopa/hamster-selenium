@@ -156,6 +156,18 @@ class CaptureSessionRealPageTest {
             WebElement search = wait.until(
                     ExpectedConditions.visibilityOfElementLocated(By.id(SEARCH_INPUT_ID)));
             search.click();
+            session.setPaused(true);
+            Thread.sleep(700);
+            List<JsonObject> inventory = session.captureInventory();
+            assertFalse(inventory.isEmpty(), "page inventory expected on the real page");
+            assertTrue(inventory.stream().anyMatch(event -> "inventory".equals(typeOf(event))
+                            && hasElementId(event, SEARCH_INPUT_ID)),
+                    "the untouched search field must appear in the page inventory");
+            JsonObject snapshot = session.captureSnapshot();
+            session.setPaused(false);
+            assertEquals("snapshot", typeOf(snapshot));
+            assertTrue(snapshot.get("url").getAsString().startsWith(START_URL));
+            assertFalse(snapshot.get("title").getAsString().isBlank());
             search.sendKeys(SEARCH_TERM);
             Thread.sleep(1200);
             search.sendKeys(Keys.ENTER);
@@ -179,11 +191,19 @@ class CaptureSessionRealPageTest {
                 "input with the typed value expected, captured: " + summary);
         assertTrue(events.stream().anyMatch(this::isClickWithLocators),
                 "click with locator candidates expected, captured: " + summary);
+        assertTrue(events.stream().anyMatch(event -> "snapshot".equals(typeOf(event))),
+                "manual snapshot expected, captured: " + summary);
         events.stream().skip(1).forEach(event -> {
             assertTrue(event.has("seq"), "every event must carry a sequence number");
             assertTrue(event.has("receivedAt"), "every event must carry a receive timestamp");
             assertTrue(event.has("frameUrl"), "every event must carry its frame URL");
         });
+    }
+
+    private static boolean hasElementId(JsonObject event, String id) {
+        return event.has("element") && !event.get("element").isJsonNull()
+                && event.getAsJsonObject("element").has("id")
+                && id.equals(event.getAsJsonObject("element").get("id").getAsString());
     }
 
     private boolean isClickWithLocators(JsonObject event) {

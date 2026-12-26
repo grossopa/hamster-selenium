@@ -112,6 +112,7 @@ public class CaptureState {
 
     private final String tag;
     private final String id;
+    private final String testId;
     private final String role;
     private final String ariaLabel;
     private final List<CaptureLocator> locators;
@@ -127,11 +128,27 @@ public class CaptureState {
      */
     public CaptureState(@Nullable String tag, @Nullable String id, @Nullable String role, @Nullable String ariaLabel,
             List<CaptureLocator> locators) {
+        this(tag, id, null, role, ariaLabel, locators);
+    }
+
+    /**
+     * Constructs an instance with the state root attributes, test id and locator candidates.
+     *
+     * @param tag the tag name of the state root, may be null
+     * @param id the id attribute of the state root, may be null
+     * @param testId the first present test id attribute of the state root, may be null
+     * @param role the role attribute of the state root, may be null
+     * @param ariaLabel the aria-label attribute of the state root, may be null
+     * @param locators the locator candidates of the state root in priority order, must not be null
+     */
+    public CaptureState(@Nullable String tag, @Nullable String id, @Nullable String testId, @Nullable String role,
+            @Nullable String ariaLabel, List<CaptureLocator> locators) {
         this.tag = tag;
         this.id = id;
+        this.testId = testId;
         this.role = role;
         this.ariaLabel = ariaLabel;
-        this.locators = requireNonNull(locators);
+        this.locators = List.copyOf(requireNonNull(locators));
     }
 
     /**
@@ -152,6 +169,16 @@ public class CaptureState {
     @Nullable
     public String getId() {
         return id;
+    }
+
+    /**
+     * Gets the first present test id attribute of the state root.
+     *
+     * @return the test id, null if absent
+     */
+    @Nullable
+    public String getTestId() {
+        return testId;
     }
 
     /**

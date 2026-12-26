@@ -108,6 +108,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -148,7 +149,7 @@ class EventCollectorTest {
 
         JsonObject header = JsonParser.parseString(lines.get(0)).getAsJsonObject();
         assertEquals("session", header.get("type").getAsString());
-        assertEquals(2, header.get("schemaVersion").getAsInt());
+        assertEquals(5, header.get("schemaVersion").getAsInt());
 
         JsonObject click = JsonParser.parseString(lines.get(1)).getAsJsonObject();
         assertEquals(1, click.get("seq").getAsInt());
@@ -159,6 +160,37 @@ class EventCollectorTest {
         JsonObject input = JsonParser.parseString(lines.get(2)).getAsJsonObject();
         assertEquals(2, input.get("seq").getAsInt());
         assertEquals("Jack", input.get("value").getAsString());
+    }
+
+    @Test
+    void pauseDropsAutomaticEventsButKeepsManualOnes() throws Exception {
+        Path output = tempDir.resolve("events.jsonl");
+        collector = EventCollector.start(output, "secret-token");
+        collector.writeHeader(new SessionHeader("chrome", false, "test-agent", null));
+        List<JsonObject> forwarded = new CopyOnWriteArrayList<>();
+        collector.addListener(forwarded::addAll);
+
+        collector.setPaused(true);
+        assertTrue(collector.isPaused());
+        assertEquals(204, post("{\"token\":\"secret-token\",\"events\":[{\"type\":\"click\"}]}")
+                .statusCode());
+
+        JsonObject snapshot = new JsonObject();
+        snapshot.addProperty("type", "snapshot");
+        snapshot.addProperty("title", "Manual");
+        collector.appendManualEvent(snapshot);
+
+        collector.setPaused(false);
+        assertEquals(204, post("{\"token\":\"secret-token\",\"events\":[{\"type\":\"input\"}]}")
+                .statusCode());
+
+        List<String> lines = Files.readAllLines(output);
+        assertEquals(3, lines.size());
+        assertEquals("session", typeOf(lines.get(0)));
+        assertEquals("snapshot", typeOf(lines.get(1)));
+        assertEquals("input", typeOf(lines.get(2)));
+        assertEquals(List.of("snapshot", "input"),
+                forwarded.stream().map(EventCollectorTest::typeOf).toList());
     }
 
     @Test
@@ -202,5 +234,13 @@ class EventCollectorTest {
                 .header("Content-Type", "text/plain;charset=UTF-8")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String typeOf(String line) {
+        return typeOf(JsonParser.parseString(line).getAsJsonObject());
+    }
+
+    private static String typeOf(JsonObject event) {
+        return event.get("type").getAsString();
     }
 }

@@ -125,6 +125,12 @@ class CaptureLogCodeGeneratorTest {
             {"type":"navigate","timestamp":10003,"url":"https://shop.example.com/cart","element":null,"seq":4,"frameUrl":"https://shop.example.com/cart"}
             """;
 
+    private static final String LOG_MUI = """
+            {"type":"session","schemaVersion":3,"browser":"chrome","startUrl":"https://mui.example.com/"}
+            {"type":"click","timestamp":1,"url":"https://mui.example.com/","element":{"tag":"button","id":"open","text":"Open dialog","classes":["MuiButtonBase-root MuiButton-root MuiButton-outlined","MuiStack-root"],"locators":[{"type":"css","value":"#open"}]},"seq":1,"frameUrl":"https://mui.example.com/"}
+            {"type":"click","timestamp":2,"url":"https://mui.example.com/","element":{"tag":"button","id":"plain","text":"Plain","classes":["plain-button"],"locators":[{"type":"css","value":"#plain"}]},"seq":2,"frameUrl":"https://mui.example.com/"}
+            """;
+
     @TempDir
     Path tempDir;
 
@@ -166,6 +172,43 @@ class CaptureLogCodeGeneratorTest {
         assertTrue(search.contains("public WebComponent theFirstResult()"));
         assertTrue(search.contains("driver.findComponent(By.cssSelector(\"h2:first-of-type\"))"));
         assertFalse(search.contains("search-input"), "elements must stay on their own page");
+    }
+
+    @Test
+    void generatesXpathLocatorsFromCapturedText() throws Exception {
+        String log = """
+                {"type":"session","schemaVersion":3,"browser":"chrome","startUrl":"https://mui.example.com/"}
+                {"type":"click","timestamp":1,"url":"https://mui.example.com/","element":{"tag":"button","text":"Save changes","classes":[],"locators":[{"type":"text","value":"Save changes"},{"type":"cssPath","value":"main > button:nth-of-type(2)"}]},"seq":1,"frameUrl":"https://mui.example.com/"}
+                """;
+        Path file = tempDir.resolve("text-xpath.jsonl");
+        Files.writeString(file, log);
+
+        List<Path> files = testSubject.generate(file, config());
+
+        String code = Files.readString(files.get(0));
+        assertTrue(code.contains(
+                "driver.findComponent(By.xpath(\"//button[normalize-space()=\\\"Save changes\\\"]\"))"), code);
+        assertTrue(code.contains("Located by xpath \"//button[normalize-space()=\"Save changes\"]\""), code);
+        assertFalse(code.contains("main > button:nth-of-type(2)"), "the css path must not be used when text exists");
+    }
+
+    @Test
+    void generatesMuiComponentAccessorsFromCapturedClasses() throws Exception {
+        Path file = tempDir.resolve("mui.jsonl");
+        Files.writeString(file, LOG_MUI);
+        RecorderConfig muiConfig = RecorderConfig.builder().framework(ComponentFramework.MUI).outputDir(tempDir)
+                .basePackage("com.example.mui").build();
+
+        List<Path> files = testSubject.generate(file, muiConfig);
+
+        assertEquals(1, files.size());
+        String code = Files.readString(files.get(0));
+        assertTrue(code.contains("import com.github.grossopa.selenium.component.mui.v4.inputs.MuiButton;"), code);
+        assertTrue(code.contains("public MuiButton open()"), code);
+        assertTrue(code.contains("driver.findComponent(By.id(\"open\")).as(components).toButton()"), code);
+        assertTrue(code.contains("with text \"Open dialog\""), code);
+        assertTrue(code.contains("public WebComponent plain()"), code);
+        assertTrue(code.contains("with text \"Plain\""), code);
     }
 
     private Path writeLog() throws Exception {

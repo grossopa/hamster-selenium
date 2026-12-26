@@ -100,7 +100,12 @@ import jakarta.annotation.Nullable;
  * The first line of a capture log. It describes the recorded browser session.
  *
  * <p>Schema version 2 adds the {@code stateHint} member on interaction events and the {@code state}
- * event type for overlay states such as dialogs and menus.</p>
+ * event type for overlay states such as dialogs and menus. Schema version 3 adds the {@code classes} member of
+ * captured elements so the code generator can map them to component library types offline. Schema version 4 adds
+ * the locator candidates of the captured ancestors so a component detected on an ancestor is located at that
+ * ancestor instead of the clicked leaf element. Schema version 5 adds the optional {@code testId} member used for
+ * unique accessor and state naming, and the {@code inventory} event type that records page controls without an
+ * interaction.</p>
  *
  * @author Jack Yin
  * @since 1.19
@@ -108,7 +113,7 @@ import jakarta.annotation.Nullable;
 public class SessionHeader {
 
     private final String type = "session";
-    private final int schemaVersion = 2;
+    private final int schemaVersion = 5;
     private final String browser;
     private final boolean headless;
     private final long startedAt;
