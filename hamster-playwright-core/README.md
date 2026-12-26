@@ -47,4 +47,4 @@ MuiButton button = MuiComponentFinder.findMuiButton(driver, ".MuiButton-root");
 
 ## License
 
-https://mit-license.org/
+[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc/blob/main/LICENSE)

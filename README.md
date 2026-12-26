@@ -318,4 +318,4 @@ Examples cover HTML tables/forms, the full range of Material UI components (butt
 
 ## License
 
-[MIT License](https://mit-license.org/)
+[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc/blob/main/LICENSE) — MIT-style terms for everyone except Anthropic, PBC. See [LICENSE](LICENSE) for the full text.

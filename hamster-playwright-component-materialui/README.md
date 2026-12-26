@@ -233,7 +233,7 @@ Potential areas for enhancement:
 
 ## License
 
-MIT License - See LICENSE file for details
+MIT + NO CLAUDE License (MITNC-1.0) - See LICENSE file for details
 
 ## Author
 

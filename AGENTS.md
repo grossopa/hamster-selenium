@@ -14,7 +14,7 @@ A Java component-based web automation testing framework supporting both Selenium
 - **Testing**: JUnit Jupiter 6.1.3, Mockito 5.24.0, OpenPojo 0.9.1, Byte Buddy 1.18.17
 - **Quality**: JaCoCo 0.8.16, PITest 1.30.2 (mutation testing), SonarCloud
 - **Publishing**: Maven Central (central-publishing-maven-plugin)
-- **License**: MIT
+- **License**: MIT + NO CLAUDE License (MITNC-1.0)
 
 ## JDK Constraints
 
@@ -153,15 +153,17 @@ mvn verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Pcoverage
 
 ### License Header
 
-Every `.java` file MUST start with the MIT License header:
+Every `.java` file MUST start with the MIT + NO CLAUDE License (MITNC-1.0) header:
 ```java
 /*
  * Copyright © 2021 the original author or authors.
  *
- * Licensed under the The MIT License (MIT) (the "License");
+ * Licensed under the MIT + NO CLAUDE License (MITNC-1.0) (the "License");
  *  You may obtain a copy of the License at
  *
- *         https://mit-license.org/
+ *         https://github.com/the-shop/mitnc/blob/main/LICENSE
+ *
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  * ...
  */
 ```
@@ -250,7 +252,7 @@ src/main/java/.../
 
 1. **Use JDK 17** for compilation and testing
 2. **Never use `mui` as module name suffix** — always use `materialui` (full name)
-3. **Always add MIT License header** to new Java files
+3. **Always add MIT + NO CLAUDE License (MITNC-1.0) header** to new Java files
 4. **Always add Javadoc** to public APIs (interfaces, classes, methods)
 5. **Always follow the `create()` dual-supplier pattern** when adding version-specific MUI components
 6. **Always maintain the component category package structure** (inputs, datadisplay, feedback, navigation, surfaces, core, lab)
