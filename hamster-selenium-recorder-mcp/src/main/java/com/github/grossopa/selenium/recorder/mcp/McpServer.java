@@ -167,7 +167,7 @@ public class McpServer implements AutoCloseable {
     private static final int DEFAULT_INVENTORY_LIMIT = 200;
     private static final int DEFAULT_READ_LIMIT = 100;
     private static final int MAX_RESULT_LIMIT = 500;
-    private static final Pattern JAVA_PACKAGE = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
+    private static final Pattern JAVA_PACKAGE_SEGMENT = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
 
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
@@ -182,7 +182,7 @@ public class McpServer implements AutoCloseable {
                     "startUrl": {"type": "string", "description": "http(s) page to open"},
                     "browser": {"type": "string", "enum": ["chrome", "edge"], "default": "chrome"},
                     "headless": {"type": "boolean", "default": true},
-                    "outputFile": {"type": "string", "description": "JSONL capture log path; defaults to a temporary file"}
+                    "outputFile": {"type": "string", "description": "JSONL capture log path; defaults to a unique file under ~/.hamster-recorder/logs"}
                   },
                   "required": ["startUrl"]
                 }
@@ -914,6 +914,9 @@ public class McpServer implements AutoCloseable {
     }
 
     private static String scopeEmptyNote(CaptureSession session, CaptureLocator scope) {
+        if (scope == null) {
+            return "No visible controls were captured; the page may still be loading.";
+        }
         String label = describeScope(scope);
         try {
             List<WebElement> matches = session.getDriver().findElements(scope.toBy());
@@ -1136,7 +1139,7 @@ public class McpServer implements AutoCloseable {
         if (basePackage == null) {
             basePackage = RecorderConfig.DEFAULT_BASE_PACKAGE;
         }
-        if (!JAVA_PACKAGE.matcher(basePackage).matches()) {
+        if (!isValidJavaPackage(basePackage)) {
             throw new IllegalArgumentException("basePackage must be a valid Java package name");
         }
         String outputDirValue = optionalString(arguments, "outputDir");
@@ -1211,13 +1214,32 @@ public class McpServer implements AutoCloseable {
     private Path outputFile(JsonObject arguments) throws IOException {
         String value = optionalString(arguments, "outputFile");
         if (value == null) {
-            return Files.createTempFile("hamster-recorder-", ".jsonl");
+            return createDefaultOutputFile();
         }
         Path outputFile = Path.of(value).toAbsolutePath();
         if (outputFile.getParent() != null) {
             Files.createDirectories(outputFile.getParent());
         }
         return outputFile;
+    }
+
+    private static Path createDefaultOutputFile() throws IOException {
+        // Default capture logs live in the user's private home directory, never in a shared temp directory.
+        Path directory = Path.of(System.getProperty("user.home"), ".hamster-recorder", "logs");
+        Files.createDirectories(directory);
+        return Files.createTempFile(directory, "hamster-recorder-", ".jsonl");
+    }
+
+    private static boolean isValidJavaPackage(String value) {
+        if (StringUtils.isEmpty(value)) {
+            return false;
+        }
+        for (String segment : value.split("\\.", -1)) {
+            if (!JAVA_PACKAGE_SEGMENT.matcher(segment).matches()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static BrowserType browserType(JsonObject arguments) {

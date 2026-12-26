@@ -128,6 +128,8 @@ public final class McpServerApplication {
                 System.exit(2);
             }
         }
-        new McpServer(autoConfirm).serve(System.in, System.out);
+        try (McpServer server = new McpServer(autoConfirm)) {
+            server.serve(System.in, System.out);
+        }
     }
 }

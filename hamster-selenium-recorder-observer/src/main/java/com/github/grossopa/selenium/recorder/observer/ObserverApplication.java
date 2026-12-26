@@ -126,6 +126,7 @@ import static org.apache.commons.lang3.StringUtils.isBlank;
 public final class ObserverApplication implements Callable<Integer> {
 
     private static final int TOKEN_BYTES = 16;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     @Option(names = "--port", defaultValue = "8765",
             description = "Loopback port of the observer hub (default: ${DEFAULT-VALUE}).")
@@ -168,7 +169,7 @@ public final class ObserverApplication implements Callable<Integer> {
 
     private static String newToken() {
         byte[] bytes = new byte[TOKEN_BYTES];
-        new SecureRandom().nextBytes(bytes);
+        SECURE_RANDOM.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
     }
 

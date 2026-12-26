@@ -228,6 +228,8 @@ public final class RecorderAgentApplication implements Callable<Integer> {
     private static void detachQuietly(ObserverClient client, String sessionId) {
         try {
             client.detach(sessionId);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception ignored) {
             // the observer may already be gone
         }

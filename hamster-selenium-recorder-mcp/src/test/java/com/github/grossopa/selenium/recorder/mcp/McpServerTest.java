@@ -353,6 +353,14 @@ class McpServerTest {
         assertTrue(toolFailed(basePackage));
         assertTrue(toolText(basePackage).contains("basePackage must be a valid Java package name"),
                 toolText(basePackage));
+
+        for (String invalid : new String[] {"com..example", ".com.example", "com.example.", "1com.example"}) {
+            JsonObject dotted = callTool("recorder_generate_page_object",
+                    arguments("{\"logFile\":\"" + logFile + "\",\"basePackage\":\"" + invalid + "\"}"));
+            assertTrue(toolFailed(dotted), invalid);
+            assertTrue(toolText(dotted).contains("basePackage must be a valid Java package name"),
+                    toolText(dotted));
+        }
     }
 
     @Test

@@ -693,6 +693,9 @@ public final class ObserverFrame extends JFrame {
     }
 
     private static String targetOf(JsonObject event) {
+        if (event == null) {
+            return "-";
+        }
         String type = stringProperty(event, "type");
         JsonElement element = event.get("element");
         if (element != null && element.isJsonObject()) {

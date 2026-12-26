@@ -193,7 +193,9 @@ final class RecorderAgent {
         for (JsonObject event : events) {
             if (!eventQueue.offer(event)) {
                 eventQueue.poll();
-                eventQueue.offer(event);
+                if (!eventQueue.offer(event)) {
+                    System.err.println("[agent] event queue is full; dropped event: " + event.get("type"));
+                }
             }
         }
     }

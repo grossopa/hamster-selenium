@@ -170,14 +170,32 @@ public final class EventCollector implements AutoCloseable {
         if (parent != null) {
             Files.createDirectories(parent);
         }
-        BufferedWriter writer = Files.newBufferedWriter(outputFile, StandardCharsets.UTF_8,
+        BufferedWriter writer = openWriter(outputFile);
+        HttpServer server = null;
+        try {
+            server = HttpServer.create(
+                    new InetSocketAddress(InetAddress.getByName(LOOPBACK_HOST), 0), 0);
+            EventCollector collector = new EventCollector(server, outputFile, token, writer);
+            server.createContext(EVENTS_PATH, collector::handle);
+            server.start();
+            return collector;
+        } catch (IOException | RuntimeException e) {
+            if (server != null) {
+                server.stop(0);
+            }
+            try {
+                writer.close();
+            } catch (IOException ignored) {
+                // the original failure is more relevant
+            }
+            throw e;
+        }
+    }
+
+    private static BufferedWriter openWriter(Path outputFile) throws IOException {
+        // Ownership of the writer transfers to the collector, which closes it in close().
+        return Files.newBufferedWriter(outputFile, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-        HttpServer server = HttpServer.create(
-                new InetSocketAddress(InetAddress.getByName(LOOPBACK_HOST), 0), 0);
-        EventCollector collector = new EventCollector(server, outputFile, token, writer);
-        server.createContext(EVENTS_PATH, collector::handle);
-        server.start();
-        return collector;
     }
 
     /**

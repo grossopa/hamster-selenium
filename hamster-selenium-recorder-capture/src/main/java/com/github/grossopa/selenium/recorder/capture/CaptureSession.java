@@ -151,6 +151,8 @@ public final class CaptureSession implements AutoCloseable {
 
     private static final int FLUSH_GRACE_MILLIS = 700;
     private static final int TOKEN_BYTES = 16;
+    private static final String RECORDER_HOME = ".hamster-recorder";
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final Gson SNAPSHOT_GSON = new GsonBuilder().serializeNulls().create();
     // The agent is injected into an isolated CDP world; this main-world script talks to it through
     // a shared DOM event and reads the payload back from a temporary shared DOM attribute.
@@ -202,10 +204,11 @@ public final class CaptureSession implements AutoCloseable {
     public static CaptureSession start(CaptureConfig config) throws IOException {
         requireNonNull(config, "config is required");
         String token = newToken();
-        EventCollector collector = EventCollector.start(config.getOutputFile(), token);
-        Path profileDirectory = Files.createTempDirectory("hamster-recorder-profile-");
+        Path profileDirectory = createProfileDirectory();
+        EventCollector collector = null;
         WebDriver driver = null;
         try {
+            collector = EventCollector.start(config.getOutputFile(), token);
             driver = createDriver(config, profileDirectory);
             String userAgent = String.valueOf(
                     ((JavascriptExecutor) driver).executeScript("return navigator.userAgent;"));
@@ -226,7 +229,9 @@ public final class CaptureSession implements AutoCloseable {
                     // the original failure is more relevant
                 }
             }
-            collector.close();
+            if (collector != null) {
+                collector.close();
+            }
             deleteQuietly(profileDirectory);
             throw e;
         }
@@ -500,6 +505,13 @@ public final class CaptureSession implements AutoCloseable {
         deleteQuietly(profileDirectory);
     }
 
+    private static Path createProfileDirectory() throws IOException {
+        // Browser profiles live in the user's private home directory, never in a shared temp directory.
+        Path base = Path.of(System.getProperty("user.home"), RECORDER_HOME, "profiles");
+        Files.createDirectories(base);
+        return Files.createTempDirectory(base, "hamster-recorder-profile-");
+    }
+
     private static WebDriver createDriver(CaptureConfig config, Path profileDirectory) {
         if (config.getBrowser() == BrowserType.EDGE) {
             EdgeOptions options = new EdgeOptions();
@@ -525,7 +537,7 @@ public final class CaptureSession implements AutoCloseable {
 
     private static String newToken() {
         byte[] bytes = new byte[TOKEN_BYTES];
-        new SecureRandom().nextBytes(bytes);
+        SECURE_RANDOM.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
     }
 
